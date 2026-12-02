@@ -2,6 +2,14 @@
 //!
 //! This module handles loading and managing age identities (private keys).
 
+// age 0.13 deprecates classic x25519/ssh identity types in favour of `age::pq`.
+// guisu keeps them so users' existing keys keep working; `age::pq` would be a
+// different key format.
+#![expect(
+    deprecated,
+    reason = "classic x25519/ssh identities kept for existing user keys"
+)]
+
 use crate::{Error, Recipient, Result};
 use age::secrecy::ExposeSecret;
 use age::x25519;

@@ -3,6 +3,15 @@
 //! This module defines a unified Recipient type that can represent both
 //! native age recipients and SSH-based recipients.
 
+// age 0.13 deprecates the classic x25519 and ssh recipient types in favour of
+// the new `age::pq` types. guisu keeps the classic types because users'
+// existing keys and configs use them; switching to `age::pq` would change
+// key formats. Revisit when post-quantum support is actually added.
+#![expect(
+    deprecated,
+    reason = "classic x25519/ssh recipients kept for existing user keys"
+)]
+
 use age::{ssh, x25519};
 use std::fmt;
 use std::str::FromStr;
