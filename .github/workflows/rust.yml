@@ -102,5 +102,7 @@ jobs:
         run: cargo shear
 
       - name: Outdated
+        env:
+          CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
         run: cargo outdated --root-deps-only --workspace
         continue-on-error: true
