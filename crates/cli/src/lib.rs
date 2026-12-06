@@ -202,14 +202,13 @@ pub enum AgeCommands {
         #[arg(short, long)]
         interactive: bool,
 
-        /// Recipients to encrypt for (age public keys or SSH public keys)
+        /// Post-quantum age recipients to encrypt for.
         ///
         /// If not specified, uses all identities from config.
         /// Can be specified multiple times to encrypt for multiple recipients.
         ///
-        /// Examples:
-        ///   --recipient age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
-        ///   --recipient ssh-ed25519 `AAAAC3NzaC1lZDI1NTE5`...
+        /// Example:
+        ///   --recipient age1pq...
         #[arg(short, long)]
         recipients: Vec<String>,
     },
@@ -223,21 +222,13 @@ pub enum AgeCommands {
         value: String,
     },
 
-    /// Migrate encrypted files from old keys to new keys
-    ///
-    /// This command re-encrypts all encrypted files and inline encrypted values
-    /// in your source directory from old identities to new recipients.
+    /// Re-encrypt files and inline values from configured post-quantum identities to new post-quantum identities
     Migrate {
-        /// Old identity files (private keys) to decrypt with
-        #[arg(long = "from", required = true)]
-        old_identities: Vec<PathBuf>,
-
-        /// New identity files (private keys) to encrypt with
-        /// Public keys will be automatically extracted from these identities
+        /// New post-quantum identity files to encrypt with
         #[arg(long = "to", required = true)]
         new_identities: Vec<PathBuf>,
 
-        /// Dry run - show what would be migrated without making changes
+        /// Dry run without modifying files
         #[arg(short = 'n', long)]
         dry_run: bool,
 
@@ -506,14 +497,13 @@ fn execute_command(command: Commands, context: &mut RuntimeContext) -> Result<()
                 cmd::age::decrypt(&value, &context.config)?;
             }
             AgeCommands::Migrate {
-                old_identities,
                 new_identities,
                 dry_run,
                 yes,
             } => {
                 cmd::age::migrate(
                     context.source_dir(),
-                    &old_identities,
+                    &context.config,
                     &new_identities,
                     dry_run,
                     yes,

@@ -891,7 +891,7 @@ mod tests {
             identities: vec!["/path1".to_string(), "/path2".to_string()],
             all_files_exist: true,
             derive: "key".to_string(),
-            public_keys: vec!["age1...".to_string()],
+            public_keys: vec!["age1pq...".to_string()],
             recipient_count: Some(3),
             version: Some("1.0"),
         };

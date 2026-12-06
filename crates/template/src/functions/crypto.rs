@@ -69,9 +69,7 @@ pub fn encrypt(value: &str, identities: &Arc<Vec<Identity>>) -> Result<String, m
             2. Or configure an existing identity in .guisu.toml:\n\
             \n\
             [age]\n\
-            identity = \"~/.ssh/id_ed25519\"  # Use SSH key\n\
-            # or\n\
-            identity = \"~/.config/guisu/key.txt\"  # Use age key",
+            identity = \"~/.local/share/guisu/key.txt\"  # Use post-quantum age key",
         ));
     }
 

@@ -5,7 +5,7 @@
 //!
 //! - Standard file encryption with ASCII armor format
 //! - Inline(SOPS-like) encryption with compact base64 encoding (age:base64...)
-//! - Both age native keys and SSH keys
+//! - Post-quantum age identities and recipients
 //! - Multiple recipients and identities
 
 use crate::identity::Identity;
@@ -492,8 +492,7 @@ pub fn decrypt_file_content(content: &str, identities: &[Identity]) -> Result<St
 /// for key rotation scenarios where you need to change the encryption keys
 /// without manually re-entering all secrets.
 ///
-/// Values that fail to decrypt or re-encrypt are left unchanged and a warning
-/// is logged.
+/// Returns an error if any inline value fails to decrypt or re-encrypt.
 ///
 /// # Performance
 ///
@@ -517,9 +516,6 @@ pub fn decrypt_file_content(content: &str, identities: &[Identity]) -> Result<St
 /// - Returns [`Error::NoRecipients`] if the `new_recipients` slice is empty
 /// - Returns [`Error::NoIdentity`] if the `old_identities` slice is empty
 ///
-/// Note: Individual rotation failures for specific values do not cause
-/// this function to error; instead, failed values are left unchanged and
-/// a warning is logged.
 ///
 /// # Examples
 ///
@@ -586,21 +582,17 @@ pub fn encrypt_file_content(
             Ok(plaintext) => match encrypt_inline(&plaintext, new_recipients) {
                 Ok(new_ciphertext) => result.push_str(&new_ciphertext),
                 Err(e) => {
-                    warn!(
-                        "Failed to re-encrypt value at position {}: {}",
-                        mat.start(),
-                        e
-                    );
-                    result.push_str(matched_str);
+                    return Err(Error::Age(format!(
+                        "Failed to re-encrypt inline value at position {}: {e}",
+                        mat.start()
+                    )));
                 }
             },
             Err(e) => {
-                warn!(
-                    "Failed to decrypt value at position {} during re-encryption: {}",
-                    mat.start(),
-                    e
-                );
-                result.push_str(matched_str);
+                return Err(Error::Age(format!(
+                    "Failed to decrypt inline value at position {} during re-encryption: {e}",
+                    mat.start()
+                )));
             }
         }
 
@@ -618,6 +610,19 @@ mod tests {
     /// Helper to create a test identity
     fn test_identity() -> Identity {
         Identity::generate()
+    }
+
+    #[test]
+    fn inline_rotation_fails_if_any_value_cannot_be_decrypted() {
+        let correct_identity = Identity::generate();
+        let unknown_identity = Identity::generate();
+        let recipient = correct_identity.to_public();
+        let plaintext = encrypt_inline("known", std::slice::from_ref(&recipient)).unwrap();
+        let foreign_ciphertext =
+            encrypt_inline("unknown", &[unknown_identity.to_public()]).unwrap();
+        let content = format!("known = {plaintext}\nunknown = {foreign_ciphertext}");
+
+        assert!(encrypt_file_content(&content, &[correct_identity], &[recipient]).is_err());
     }
 
     #[test]
@@ -974,19 +979,13 @@ mod tests {
         let old_identity = test_identity();
         let wrong_identity = test_identity();
         let new_identity = test_identity();
-        let old_recipient = old_identity.to_public();
-        let new_recipient = new_identity.to_public();
-
-        // Encrypt with old_identity
-        let encrypted = encrypt_inline("secret", &[old_recipient]).expect("Encryption failed");
+        let encrypted =
+            encrypt_inline("secret", &[old_identity.to_public()]).expect("Encryption failed");
         let content = format!("password = {encrypted}");
 
-        // Try to rotate with wrong identity - should log warning but continue
-        let result = encrypt_file_content(&content, &[wrong_identity], &[new_recipient])
-            .expect("Should not error");
-
-        // The encrypted value should remain unchanged (couldn't decrypt)
-        assert!(result.contains("age:"));
+        assert!(
+            encrypt_file_content(&content, &[wrong_identity], &[new_identity.to_public()]).is_err()
+        );
     }
 
     #[test]
@@ -1061,40 +1060,18 @@ mod tests {
         let old_id1 = test_identity();
         let old_id2 = test_identity();
         let new_identity = test_identity();
-
-        let recipient1 = old_id1.to_public();
-        let recipient2 = old_id2.to_public();
-        let new_recipient = new_identity.to_public();
-
-        // Create two encrypted values with different keys
-        let enc1 = encrypt_inline("secret1", &[recipient1]).expect("Encryption failed");
-        let enc2 = encrypt_inline("secret2", &[recipient2]).expect("Encryption failed");
-
+        let enc1 = encrypt_inline("secret1", &[old_id1.to_public()]).expect("Encryption failed");
+        let enc2 = encrypt_inline("secret2", &[old_id2.to_public()]).expect("Encryption failed");
         let content = format!("val1 = {enc1}\nval2 = {enc2}");
 
-        // Try to rotate with old_id1 only - enc1 should rotate, enc2 should stay unchanged
-        let result = encrypt_file_content(
-            &content,
-            std::slice::from_ref(&old_id1),
-            std::slice::from_ref(&new_recipient),
-        )
-        .expect("Should not error");
-
-        // Both should still be encrypted
-        assert!(result.contains("age:"));
-
-        // Verify enc1 was rotated (can decrypt with new key)
-        let decrypted = decrypt_file_content(&result, std::slice::from_ref(&new_identity))
-            .expect("Should work");
-        assert!(decrypted.contains("secret1"));
-
-        // enc2 should still be encrypted with old key (wasn't rotated)
-        let decrypted2 = decrypt_file_content(&result, &[old_id2]).expect("Should work");
-        assert!(decrypted2.contains("secret2"));
-
-        // new_identity shouldn't be able to decrypt enc2
-        let decrypted3 = decrypt_file_content(&result, &[new_identity]).expect("Should work");
-        assert!(!decrypted3.contains("secret2") || result.contains("age:")); // Either not decrypted or still has age:
+        assert!(
+            encrypt_file_content(
+                &content,
+                std::slice::from_ref(&old_id1),
+                &[new_identity.to_public()],
+            )
+            .is_err()
+        );
     }
 
     #[test]

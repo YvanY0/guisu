@@ -26,10 +26,10 @@ The full schema of `.guisu.toml`. Every key is optional; Guisu applies a default
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `identity` | path | — | Single age or SSH identity file. |
+| `identity` | path | — | Post-quantum age identity file. |
 | `identities` | list of path (nullable) | `null` | Multiple identity files; any one can decrypt. |
-| `recipient` | string | — | Single age recipient. |
-| `recipients` | list of string | `[]` | Multiple recipients; encryption writes to all. |
+| `recipient` | string | — | Single post-quantum age recipient. |
+| `recipients` | list of string | `[]` | Multiple post-quantum recipients; encryption writes to all. |
 | `derive` | bool | `false` | Derive a recipient from the identity for encryption. Alias: `symmetric`. |
 | `failOnDecryptError` | bool | `true` | Fail `apply` if a `.age` file cannot be decrypted. `false` logs a warning and continues with encrypted content. |
 

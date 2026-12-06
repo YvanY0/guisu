@@ -197,13 +197,12 @@ pub enum Error {
         "Invalid identity: {reason}\n\
          \n\
          Expected format:\n\
-         - Age identity:  AGE-SECRET-KEY-1...\n\
-         - SSH key:       -----BEGIN OPENSSH PRIVATE KEY-----\n\
+         - Age PQ identity:  AGE-SECRET-KEY-PQ-...\n\
+\
          \n\
          To fix this:\n\
-         1. Generate a new identity:    guisu age generate\n\
-         2. Or use an SSH key:          ~/.ssh/id_ed25519\n\
-         3. Check file contents:        cat {path}"
+         1. Generate a new identity:  guisu age generate\n\
+         2. Check file contents:      cat {path}"
     )]
     InvalidIdentity {
         /// Reason for the invalid identity
@@ -217,7 +216,7 @@ pub enum Error {
         "Invalid recipient: {recipient}\n\
          Reason: {reason}\n\
          \n\
-         Expected format: age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p\n\
+         Expected format: age1pq... (post-quantum age recipient)\n\
          \n\
          To fix this:\n\
          1. Get recipient from identity:  guisu age generate --show-recipient\n\
@@ -229,23 +228,6 @@ pub enum Error {
         recipient: String,
         /// Reason for the invalid recipient
         reason: String,
-    },
-
-    /// SSH key type not supported as an age recipient
-    #[error(
-        "SSH {key_type} keys cannot be used as age recipients (age 0.11 protocol limitation).\n\
-         \n\
-         age encryption only supports ssh-rsa as an SSH-based recipient.\n\
-         \n\
-         Expected format:\n\
-         - ssh-rsa  (begins with \"ssh-rsa \")\n\
-         - age1...  (bech32 age x25519 public key)\n\
-         \n\
-         To generate a new age recipient:  guisu age generate --show-recipient"
-    )]
-    UnsupportedSshKey {
-        /// The unsupported SSH key type (e.g. "ssh-ed25519")
-        key_type: String,
     },
 
     /// Decryption failed due to wrong key
@@ -285,9 +267,7 @@ pub enum Error {
          2. Or configure an existing identity in .guisu.toml:\n\
          \n\
          [age]\n\
-         identity = \"~/.ssh/id_ed25519\"  # Use SSH key\n\
-         # or\n\
-         identity = \"~/.config/guisu/key.txt\"  # Use age key"
+         identity = \"~/.config/guisu/key.txt\""
     )]
     NoIdentity,
 

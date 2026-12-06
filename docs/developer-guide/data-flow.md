@@ -8,7 +8,7 @@ The core command. Materialises source into destination. The flow is:
 
 1. **Parse CLI args** — `--interactive`, `--dry-run`, `--force`, source/destination overrides.
 2. **Load `.guisu.toml`** + any platform-specific variable files; merge them.
-3. **Load age identities** from the configured identity files (age keys or SSH keys).
+3. **Load post-quantum age identities** from the configured identity files.
 4. **Build the template engine** and a context populated with system info, guisu metadata, and user variables.
 5. **Read `SourceState`** — walk the source directory in parallel via rayon; parse file attributes from each filename; build `SourceEntry` objects.
 6. **Build `TargetState`** — for each source entry, decrypt `.age` files and render `.j2` templates, again in parallel.

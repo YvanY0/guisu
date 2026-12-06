@@ -57,7 +57,7 @@ impl TemplateEngine {
     /// use std::path::PathBuf;
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-    /// let identities = load_identities(&PathBuf::from("~/.config/guisu/key.txt"), false)?;
+    /// let identities = load_identities(&PathBuf::from("~/.config/guisu/key.txt"))?;
     /// let engine = TemplateEngine::with_identities(identities);
     /// # Ok(())
     /// # }
@@ -90,7 +90,7 @@ impl TemplateEngine {
     /// use std::path::PathBuf;
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-    /// let identities = load_identities(&PathBuf::from("~/.config/guisu/key.txt"), false)?;
+    /// let identities = load_identities(&PathBuf::from("~/.config/guisu/key.txt"))?;
     /// let template_dir = PathBuf::from("/path/to/source/.guisu/templates");
     /// let engine = TemplateEngine::with_identities_and_template_dir(identities, Some(template_dir));
     /// # Ok(())

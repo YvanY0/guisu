@@ -251,17 +251,18 @@ pull-then-forget workflows.
 
 | Subcommand | Purpose |
 | --- | --- |
-| `guisu age generate [-o FILE]` | Create a new age identity (default: the identity configured in `.guisu.toml`, else `~/.local/share/guisu/key.txt`). Existing keys are never overwritten. |
+| `guisu age generate [-o FILE]` | Create a new post-quantum age identity (default: the identity configured in `.guisu.toml`, else `~/.local/share/guisu/key.txt`). Existing keys are never overwritten. |
 | `guisu age show` | Print the public key for the current identity. |
 | `guisu age encrypt [VALUE]` | Encrypt a value to the inline `age:base64,...` format. |
 | `guisu age decrypt VALUE` | Decrypt an inline-encrypted value. |
-| `guisu age migrate --from OLD --to NEW` | Re-encrypt all `.age` files and inline values from old identities to new. |
+| `guisu age migrate --to NEW` | Re-encrypt `.age` files and inline values from configured post-quantum identities to a new post-quantum identity. |
 
 `guisu age encrypt` always outputs the compact inline format. With no
 `VALUE`, or with `--interactive`/`-i`, it reads from stdin. `--recipient`/`-r`
 (multi) overrides the recipients derived from configured identities.
-`guisu age migrate` flags: `--from` and `--to` (both required, repeatable),
-`--dry-run`/`-n`, `--yes`/`-y`.
+`guisu age migrate` requires one or more `--to` identity files and uses the
+identities from `.guisu.toml` to decrypt. It also accepts `--dry-run`/`-n` and
+`--yes`/`-y`.
 
 ### `guisu ignored`
 

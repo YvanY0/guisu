@@ -25,8 +25,8 @@ age encryption, file and inline. Built on the `age` crate.
 | Module | Public API |
 | --- | --- |
 | `age.rs` | `decrypt_file_content`, `encrypt_file_content`, `decrypt_inline`, `encrypt_inline`. |
-| `identity.rs` | `load_identities(path, is_ssh)` — read age or SSH identity files. |
-| `recipient.rs` | `parse_recipient(string)` and `derive_recipients(identities)` — used during encryption. |
+| `identity.rs` | `load_identities(path)` — read post-quantum age identity files. |
+| `recipient.rs` | Parse post-quantum recipient strings and derive recipients from identities. |
 
 Encryption writes to all configured recipients; decryption tries each identity in order until one works.
 

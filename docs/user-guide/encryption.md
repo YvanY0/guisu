@@ -14,25 +14,14 @@ Guisu uses [age](https://age-encryption.org/) for symmetric and asymmetric encry
 guisu age generate
 ```
 
-This writes a native age key to the identity configured in `.guisu.toml`
-(`[age] identity`), or to `~/.local/share/guisu/key.txt` (the default data
-directory) when no identity is configured, and prints the public key. Pass
-`-o PATH` to write elsewhere.
+This writes a post-quantum age identity to the identity configured in
+`.guisu.toml` (`[age] identity`), or to `~/.local/share/guisu/key.txt` (the
+default data directory) when no identity is configured, and prints the PQ
+recipient. Pass `-o PATH` to write elsewhere.
 
 > [!NOTE]
-> `guisu age generate` never overwrites an existing key and refuses to write an
-> age identity over an SSH key. Remove the old key first, or choose another
-> path with `-o`.
-
-To use an existing SSH key instead, point `.guisu.toml` at it:
-
-```toml
-[age]
-identity = "~/.ssh/id_ed25519"
-derive = true   # derive the recipient from the public key for encryption
-```
-
-When `derive = true`, Guisu uses the SSH public key as an age recipient. You can encrypt to the SSH public key, and the SSH private key acts as the age identity for decryption.
+> `guisu age generate` never overwrites an existing key. Guisu now accepts only
+> post-quantum age identities and recipients.
 
 ## Add an encrypted file
 

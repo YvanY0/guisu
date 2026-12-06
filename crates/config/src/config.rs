@@ -221,20 +221,20 @@ impl Default for UiConfig {
 /// # Multiple identities and recipients
 /// [age]
 /// identities = ["~/.config/guisu/key1.txt", "~/.config/guisu/key2.txt"]
-/// recipients = ["age1...", "age2..."]
+/// recipients = ["age1pq...", "age1pq..."]
 ///
 /// # Symmetric encryption (same key for encryption and decryption)
 /// [age]
 /// identity = "~/.config/guisu/key.txt"
 /// symmetric = true
 ///
-/// # SSH key support
+/// # Post-quantum age identity
 /// [age]
-/// identity = "~/.ssh/id_ed25519"
+/// identity = "~/.local/share/guisu/key.txt"
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AgeConfig {
-    /// Single identity file path (age or SSH key)
+    /// Single post-quantum age identity file path
     /// Can use ~ for home directory
     /// Mutually exclusive with `identities`
     pub identity: Option<PathBuf>,
@@ -243,11 +243,11 @@ pub struct AgeConfig {
     /// Mutually exclusive with `identity`
     pub identities: Option<Vec<PathBuf>>,
 
-    /// Single recipient public key
+    /// Single post-quantum recipient public key
     /// Mutually exclusive with `recipients`
     pub recipient: Option<String>,
 
-    /// Multiple recipient public keys
+    /// Multiple post-quantum recipient public keys
     #[serde(default)]
     pub recipients: Vec<String>,
 
@@ -783,7 +783,6 @@ impl Config {
             return Err(guisu_core::Error::InvalidConfig {
                 message: "no identity file configured. Add to your .guisu.toml: \
                          [age] identity = \"~/.config/guisu/key.txt\". \
-                         Or use SSH key: identity = \"~/.ssh/id_ed25519\". \
                          Generate age key with: guisu age generate"
                     .to_string(),
             });
@@ -798,8 +797,7 @@ impl Config {
                 });
             }
 
-            let is_ssh = Self::is_ssh_identity(&identity_path);
-            let identities = load_identities(&identity_path, is_ssh).map_err(|e| {
+            let identities = load_identities(&identity_path).map_err(|e| {
                 e.context(format!(
                     "failed to load identity from {}",
                     identity_path.display()
@@ -823,28 +821,6 @@ impl Config {
         }
 
         Ok(all_identities)
-    }
-
-    /// Check if an identity file is an SSH key
-    ///
-    /// Simple rule: SSH keys are in `.ssh` directory.
-    /// For keys in other locations, users should set `symmetric = true` in config.
-    ///
-    /// # Examples
-    ///
-    /// SSH keys (auto-detected):
-    /// - `~/.ssh/id_ed25519` → SSH key
-    /// - `~/.ssh/age` → SSH key
-    /// - `/home/user/.ssh/my_key` → SSH key
-    ///
-    /// Age keys (default):
-    /// - `~/.config/guisu/key.txt` → Age key
-    /// - `/etc/age/key.txt` → Age key (use symmetric=true if it's SSH)
-    #[must_use]
-    pub fn is_ssh_identity(path: &Path) -> bool {
-        // Simple check: if path contains "/.ssh/" or ends with "/.ssh", it's an SSH key
-        let path_str = path.to_string_lossy();
-        path_str.contains("/.ssh/") || path_str.ends_with("/.ssh")
     }
 
     /// Get the actual dotfiles directory
@@ -1211,21 +1187,6 @@ name = "Test User"
             loaded.variables.get("test").and_then(|v| v.as_str()),
             Some("value")
         );
-    }
-
-    #[test]
-    fn test_is_ssh_identity() {
-        assert!(Config::is_ssh_identity(Path::new(
-            "/home/user/.ssh/id_ed25519"
-        )));
-        assert!(Config::is_ssh_identity(Path::new("~/.ssh/id_rsa")));
-        assert!(Config::is_ssh_identity(Path::new("/Users/user/.ssh/age")));
-
-        assert!(!Config::is_ssh_identity(Path::new(
-            "/home/user/.config/guisu/key.txt"
-        )));
-        assert!(!Config::is_ssh_identity(Path::new("~/key.txt")));
-        assert!(!Config::is_ssh_identity(Path::new("/etc/age/key.txt")));
     }
 
     #[test]

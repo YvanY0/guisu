@@ -216,7 +216,7 @@ fn test_recipients_export_workflow() {
         std::fs::read_to_string(temp_recipients.path()).expect("Failed to read recipients");
 
     // Should contain age public key
-    assert!(recipients_content.starts_with("age1"));
+    assert!(recipients_content.starts_with("age1pq"));
 
     // Can use the public key from recipients file for encryption
     let public_key = identity.to_public();
