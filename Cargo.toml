@@ -13,8 +13,6 @@ resolver = "3"
 [workspace.package]
 version = "0.3.4"
 edition = "2024"
-# No `rust-version` pin — guisu tracks latest stable Rust. The edition
-# bump to 2024 is the floor (1.85+); everything newer is welcome.
 authors = ["Yihuang Yu <yuyihuang@live.com>"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/YvanY0/guisu"
@@ -117,13 +115,11 @@ opt-level = 3
 panic = "abort"
 strip = true
 
-# The profile that 'dist' will build with
 [profile.dist]
 inherits = "release"
 lto = "thin"
 
-# Profiling builds: keep symbols, disable LTO so flamegraphs / perf / cargo-bloat
-# see real call stacks. Used by `cargo bench` and ad-hoc perf investigations.
+# Profiling builds retain symbols and disable LTO.
 [profile.profiling]
 inherits = "release"
 strip = false
@@ -131,27 +127,17 @@ debug = "full"
 lto = false
 codegen-units = 16
 
-# Fast iteration builds: skip debug info generation and strip symbols for
-# much quicker link times. `cargo build --profile no-debug` when you only
-# need a runnable binary, not a debuggable one.
+# Faster builds when debug symbols are not needed.
 [profile.no-debug]
 inherits = "dev"
 opt-level = 1
 debug = 0
 strip = "debuginfo"
 
-# cargo-release configuration (https://github.com/crate-ci/cargo-release)
-# Tag-driven; cargo-dist workflow picks up the pushed tag and runs the
-# full release pipeline (build matrix, GitHub Release, homebrew tap).
-# `consolidate-commits` and `shared-version` are auto-forced because all
-# member crates use `version.workspace = true`.
-# typos configuration (https://github.com/crate-ci/typos), read from
-# workspace metadata so the repo keeps one top-level config file.
 [workspace.metadata.typos.files]
 extend-exclude = ["target", "site", "coverage.lcov", "lcov.info"]
 
 [workspace.metadata.typos.default]
-# Commit hashes and lockfile digests trip the spell checker.
 extend-ignore-re = ["(?i)[0-9a-f]{40}"]
 
 [workspace.metadata.release]
