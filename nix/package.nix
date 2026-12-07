@@ -46,7 +46,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
     zlib
   ];
 
-  # The packaged source has no .git directory.
+  # Avoid showing the archive's placeholder timestamp.
+  env.VERGEN_BUILD_TIMESTAMP = "";
   env.VERGEN_IDEMPOTENT = "1";
 
   doInstallCheck = true;
