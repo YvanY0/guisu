@@ -9,8 +9,8 @@ HashiCorp = "HashiCorp"
 non-existant = "non-existant"
 
 [default]
-# Ignore Unicode escape sequences
-extend-ignore-re = ['\\u\{[0-9a-fA-F]+\}']
+# Ignore Unicode escape sequences and Git hashes.
+extend-ignore-re = ['\\u\{[0-9a-fA-F]+\}', '(?i)[0-9a-f]{40}']
 
 [files]
-extend-exclude = ["*.lock", "target/"]
+extend-exclude = ["*.lock", "target/", "site/", "coverage.lcov", "lcov.info"]

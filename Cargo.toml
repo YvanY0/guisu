@@ -28,9 +28,6 @@ todo = "warn"
 unsafe_code = "deny"
 missing_docs = "warn"
 
-[workspace.lints.cargo]
-unused_dependencies = "deny"
-
 [workspace.dependencies]
 guisu-core = { path = "crates/core", version = "0.4.0" }
 guisu-crypto = { path = "crates/crypto", version = "0.4.0" }
@@ -133,12 +130,6 @@ inherits = "dev"
 opt-level = 1
 debug = 0
 strip = "debuginfo"
-
-[workspace.metadata.typos.files]
-extend-exclude = ["target", "site", "coverage.lcov", "lcov.info"]
-
-[workspace.metadata.typos.default]
-extend-ignore-re = ["(?i)[0-9a-f]{40}"]
 
 [workspace.metadata.release]
 tag-name = "v{{version}}"
