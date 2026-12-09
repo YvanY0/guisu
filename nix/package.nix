@@ -46,10 +46,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
     zlib
   ];
 
-  # Avoid showing the archive's placeholder timestamp.
-  env.VERGEN_BUILD_TIMESTAMP = "";
-  env.VERGEN_IDEMPOTENT = "1";
-
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck
