@@ -63,7 +63,7 @@ walkdir = "2.5"
 tempfile = "3.27"
 which = "8.0"
 
-minijinja = { version = "2.20", features = ["builtins", "loader"] }
+minijinja = { version = "3.1", features = ["builtins", "serde"] }
 regex = "1.12"
 
 indexmap = { version = "2.14", features = ["serde"] }

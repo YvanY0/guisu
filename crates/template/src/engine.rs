@@ -7,6 +7,8 @@ use crate::functions;
 use crate::{Error, Result};
 use guisu_crypto::Identity;
 use minijinja::Environment;
+use minijinja::syntax::SyntaxConfig;
+use minijinja::value::Serde;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -21,9 +23,20 @@ fn configure_env_defaults(env: &mut Environment<'static>) {
     // trim_blocks: automatically remove newlines after block tags
     // lstrip_blocks: automatically strip leading whitespace from block lines
     // keep_trailing_newline: ensure files always end with a newline
-    env.set_trim_blocks(true);
-    env.set_lstrip_blocks(true);
-    env.set_keep_trailing_newline(true);
+    // (minijinja 3.0 moved these settings from `Environment` into `SyntaxConfig`)
+    let syntax = SyntaxConfig::builder()
+        .trim_blocks(true)
+        .lstrip_blocks(true)
+        .keep_trailing_newline(true)
+        .build();
+    match syntax {
+        Ok(syntax) => env.set_syntax(syntax),
+        // The builder only rejects invalid custom delimiters, and this
+        // configuration keeps minijinja's defaults, so this branch is
+        // unreachable. Fall back to the default syntax rather than panicking
+        // in the constructor.
+        Err(_) => env.set_syntax(SyntaxConfig::default()),
+    }
 
     // Render booleans as lowercase `true`/`false` (valid in TOML and JSON)
     // instead of minijinja 2.22+'s Python-style `True`/`False`. This keeps
@@ -269,7 +282,7 @@ impl TemplateEngine {
     /// Returns error if template rendering fails
     pub fn render_str(&self, template: &str, context: &TemplateContext) -> Result<String> {
         self.env
-            .render_str(template, context)
+            .render_str(template, Serde(context))
             .map_err(|e| crate::convert_minijinja_error(&e))
     }
 
@@ -302,7 +315,7 @@ impl TemplateEngine {
         context: &TemplateContext,
     ) -> Result<String> {
         self.env
-            .render_named_str(name, template, context)
+            .render_named_str(name, template, Serde(context))
             .map_err(|e| crate::convert_minijinja_error(&e))
     }
 
@@ -358,12 +371,12 @@ impl guisu_core::TemplateRenderer for TemplateEngine {
         template: &str,
         context: &serde_json::Value,
     ) -> guisu_core::Result<String> {
-        self.env
-            .render_str(template, context)
-            .map_err(|e| guisu_core::Error::TemplateRender {
+        self.env.render_str(template, Serde(context)).map_err(|e| {
+            guisu_core::Error::TemplateRender {
                 path: "<inline>".to_string(),
                 source: Box::new(crate::convert_minijinja_error(&e)),
-            })
+            }
+        })
     }
 
     fn render_named_str(
@@ -373,7 +386,7 @@ impl guisu_core::TemplateRenderer for TemplateEngine {
         context: &serde_json::Value,
     ) -> guisu_core::Result<String> {
         self.env
-            .render_named_str(name, template, context)
+            .render_named_str(name, template, Serde(context))
             .map_err(|e| guisu_core::Error::TemplateRender {
                 path: name.to_string(),
                 source: Box::new(crate::convert_minijinja_error(&e)),

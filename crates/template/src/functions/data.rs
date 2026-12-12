@@ -3,7 +3,7 @@
 //! Provides functions for converting between different data formats
 //! including JSON and TOML.
 
-use minijinja::Value;
+use minijinja::value::{Serde, Value};
 
 /// Convert a value to JSON
 ///
@@ -32,7 +32,7 @@ pub fn from_json(value: &str) -> Result<Value, minijinja::Error> {
         minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, e.to_string())
     })?;
 
-    Ok(Value::from_serialize(&json_value))
+    Ok(Value::from(Serde(&json_value)))
 }
 
 /// Convert a value to TOML format
@@ -99,5 +99,5 @@ pub fn from_toml(value: &str) -> Result<Value, minijinja::Error> {
         )
     })?;
 
-    Ok(Value::from_serialize(&json_value))
+    Ok(Value::from(Serde(&json_value)))
 }
