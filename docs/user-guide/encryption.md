@@ -1,6 +1,6 @@
 # Encryption
 
-Guisu uses [age](https://age-encryption.org/) for symmetric and asymmetric encryption. Files marked with the `.age` suffix are decrypted on apply.
+Guisu uses [age](https://age-encryption.org/) for asymmetric encryption. Files marked with the `.age` suffix are decrypted on apply.
 
 > [!WARNING]
 > **Do not commit your age key**
@@ -19,23 +19,13 @@ This writes a post-quantum age identity to the identity configured in
 default config directory) when no identity is configured, and prints the PQ
 recipient. Pass `-o PATH` to write elsewhere.
 
+The default identity must exist at `~/.config/guisu/key.txt`. A missing
+identity file is an error that names the path that was looked for. The key
+must stay outside the source repository so a `git add` cannot publish it.
+
 > [!NOTE]
 > `guisu age generate` never overwrites an existing key. Guisu now accepts only
 > post-quantum age identities and recipients.
-
-## Legacy identity location
-
-Older releases wrote the default identity to
-`~/.local/share/guisu/key.txt`. That directory is also the default source
-repo, so an untracked key there can be published by a `git add`. Guisu still
-reads that file when the new default does not exist and prints a warning
-telling you to move it. Move it out of the repo:
-
-```bash
-mv ~/.local/share/guisu/key.txt ~/.config/guisu/key.txt
-```
-
-Guisu never moves or overwrites the identity for you.
 
 ## Add an encrypted file
 

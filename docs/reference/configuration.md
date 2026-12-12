@@ -26,7 +26,7 @@ The full schema of `.guisu.toml`. Every key is optional; Guisu applies a default
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `identity` | path | `~/.config/guisu/key.txt` | Overrides the default identity path. The legacy `~/.local/share/guisu/key.txt` is used only when the new file is absent. |
+| `identity` | path | `~/.config/guisu/key.txt` | Overrides the default identity path. A missing identity file is an error. |
 | `identities` | list of path (nullable) | `null` | Multiple identity files; any one can decrypt. |
 | `recipient` | string | — | Single post-quantum age recipient. |
 | `recipients` | list of string | `[]` | Multiple post-quantum recipients; encryption writes to all. |

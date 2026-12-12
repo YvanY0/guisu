@@ -169,7 +169,7 @@ Print every variable available in the current template context: system, guisu, u
 guisu completion <SHELL>
 ```
 
-Print a shell completion script for `zsh`, `bash`, or `fish`. Load it with `eval "$(guisu completion zsh)"` (see [Installation](../installation.md#shell-completion)).
+Print a shell completion script for `bash`, `elvish`, `fish`, `powershell`, or `zsh`. Load it with `eval "$(guisu completion zsh)"` (see [Installation](../installation.md#shell-completion)).
 
 ### `guisu verify`
 
@@ -179,7 +179,7 @@ guisu verify [PATHS]... [FLAGS]
 
 Verify that the destination filesystem matches the source. Exits
 non-zero when any drift is detected; silent on both success and
-failure. Designed for CI: `guisu verify && echo "no drift"`.
+drift. Designed for CI: `guisu verify && echo "no drift"`.
 
 Walks the source tree, renders the target state (template expansion,
 age decryption), then compares each entry against the destination.
@@ -209,8 +209,7 @@ errors out.
 | Code | Meaning |
 | --- | --- |
 | 0 | All selected entries match between source and destination. |
-| 1 | At least one entry drifted. |
-| 2 | Internal error (e.g. decrypt failure, I/O error). |
+| 1 | Drift detected, or an error occurred. |
 
 **Example**
 
@@ -258,7 +257,7 @@ pull-then-forget workflows.
 | `guisu age migrate --to NEW` | Re-encrypt `.age` files and inline values from configured post-quantum identities to a new post-quantum identity. |
 
 `guisu age encrypt` always outputs the compact inline format. With no
-`VALUE`, or with `--interactive`/`-i`, it reads from stdin. `--recipient`/`-r`
+`VALUE`, or with `--interactive`/`-i`, it reads from stdin. `--recipients`/`-r`
 (multi) overrides the recipients derived from configured identities.
 `guisu age migrate` requires one or more `--to` identity files and uses the
 identities from `.guisu.toml` to decrypt. It also accepts `--dry-run`/`-n` and

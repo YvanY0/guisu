@@ -31,7 +31,7 @@ darwin = ["Thumbs.db"]
 linux = ["*~"]
 ```
 
-`[age] identity` overrides the default identity path, `~/.config/guisu/key.txt`.
+`[age] identity` overrides the default identity path, `~/.config/guisu/key.txt`. A missing identity file is an error.
 
 ## Sections
 
