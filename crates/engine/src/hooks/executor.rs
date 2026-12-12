@@ -15,6 +15,37 @@ use std::path::{Path, PathBuf};
 /// Result tuple from hook execution: (`cached_hash`, `rendered_content`, `execution_result`)
 type HookExecutionResult = (Option<[u8; 32]>, Option<String>, Result<()>);
 
+/// Outcome of running one hook stage.
+///
+/// The two failure kinds are kept apart because they need different
+/// reporting: a script that exited non-zero already told the user what
+/// went wrong on its own stderr, while a hook that could not run at all
+/// produced no output at all.
+#[derive(Debug, Default)]
+pub struct StageOutcome {
+    /// Hooks whose script ran and exited with a non-zero status.
+    pub script_failures: usize,
+    /// Hooks that could not run, with the reason why.
+    pub errors: Vec<String>,
+    /// Whether a `failfast` hook failed and the stage stopped early.
+    pub aborted: bool,
+}
+
+impl StageOutcome {
+    /// Whether any hook failed.
+    #[must_use]
+    pub fn failed(&self) -> bool {
+        self.script_failures > 0 || !self.errors.is_empty()
+    }
+
+    /// Fold another stage's outcome into this one.
+    pub fn merge(&mut self, other: StageOutcome) {
+        self.script_failures += other.script_failures;
+        self.errors.extend(other.errors);
+        self.aborted |= other.aborted;
+    }
+}
+
 /// Result from skip check to avoid redundant recomputation
 struct SkipCheckResult {
     should_skip: bool,
@@ -342,12 +373,21 @@ where
 
     /// Run all hooks for a specific stage
     ///
+    /// A hook that fails does not abort the stage on its own: `failfast`
+    /// decides whether the remaining hooks of the stage still run. The
+    /// failures are reported through the returned [`StageOutcome`] so the
+    /// caller can decide what to do with them.
+    ///
+    /// A hook that fails is not recorded as executed, so the next run
+    /// retries it.
+    ///
     /// # Errors
     ///
-    /// Returns an error if any hook execution fails (e.g., hook script fails, template rendering error, execution timeout)
+    /// Returns an error only for failures that cannot be attributed to a
+    /// single hook. A hook that fails is reported through the outcome.
     #[tracing::instrument(skip(self), fields(stage = %stage.name()))]
     #[allow(clippy::too_many_lines)]
-    pub fn run_stage(&self, stage: HookStage) -> Result<()> {
+    pub fn run_stage(&self, stage: HookStage) -> Result<StageOutcome> {
         use rayon::prelude::*;
         use std::collections::BTreeMap;
 
@@ -358,10 +398,16 @@ where
 
         if hooks.is_empty() {
             tracing::debug!("No hooks defined for stage");
-            return Ok(());
+            return Ok(StageOutcome::default());
         }
 
         tracing::debug!(hook_count = hooks.len(), "Running hooks for stage");
+
+        let mut outcome = StageOutcome::default();
+
+        // The order at which an invalid hook stops the stage: the groups
+        // before it still run, the ones from there on do not.
+        let mut abort_before: Option<i32> = None;
 
         // Get current platform
         let platform = CURRENT_PLATFORM.os;
@@ -392,10 +438,15 @@ where
 
             // Validate hook
             if let Err(e) = hook.validate() {
+                let message = format!("Invalid hook '{}': {}", hook.name, e);
+                tracing::debug!("{message}");
+                outcome.errors.push(message);
                 if hook.failfast {
-                    return Err(e);
+                    abort_before = Some(match abort_before {
+                        Some(order) => order.min(hook.order),
+                        None => hook.order,
+                    });
                 }
-                tracing::warn!("Invalid hook '{}': {}", hook.name, e);
                 continue;
             }
 
@@ -407,6 +458,14 @@ where
 
         // Execute hooks in order, parallelizing within each order group
         for (order, order_hooks) in hooks_by_order {
+            if let Some(abort_order) = abort_before
+                && order >= abort_order
+            {
+                // An invalid hook with `failfast` stops the stage here.
+                outcome.aborted = true;
+                return Ok(outcome);
+            }
+
             tracing::debug!(
                 order = order,
                 count = order_hooks.len(),
@@ -452,19 +511,13 @@ where
                             );
                         }
                         Err(e) => {
-                            if hook.failfast {
-                                tracing::error!(
-                                    elapsed_ms = elapsed.as_millis(),
-                                    error = %e,
-                                    "Hook failed"
-                                );
-                            } else {
-                                tracing::warn!(
-                                    elapsed_ms = elapsed.as_millis(),
-                                    error = %e,
-                                    "Hook failed but continuing (failfast=false)"
-                                );
-                            }
+                            // The script reported the failure itself, so the
+                            // framework stays quiet about it.
+                            tracing::debug!(
+                                elapsed_ms = elapsed.as_millis(),
+                                error = %e,
+                                "Hook failed"
+                            );
                         }
                     }
 
@@ -474,7 +527,9 @@ where
                 })
                 .collect();
 
-            // Process results: mark hooks as executed and check for errors
+            // Process results: mark the successful hooks as executed and
+            // collect the failures
+            let mut abort = false;
             for ((cached_hash, rendered_content, result), (hook, _skip_result)) in
                 results.into_iter().zip(order_hooks.iter())
             {
@@ -484,21 +539,27 @@ where
                         self.mark_hook_executed(hook, cached_hash, rendered_content);
                     }
                     Err(e) => {
-                        if hook.failfast {
-                            // Fail-fast: return first error
-                            return Err(Error::HookExecution(format!(
-                                "Hook '{}' failed: {}",
-                                hook.name, e
-                            )));
+                        // A hook that failed is not recorded as executed, so
+                        // the next run retries it.
+                        match &e {
+                            Error::HookScriptFailed(_) => outcome.script_failures += 1,
+                            other => outcome.errors.push(describe_error(other)),
                         }
-                        // Still mark as executed for non-failfast hooks
-                        self.mark_hook_executed(hook, cached_hash, rendered_content);
+                        if hook.failfast {
+                            abort = true;
+                        }
                     }
                 }
             }
+
+            if abort {
+                // A failfast hook failed: stop before the next order group.
+                outcome.aborted = true;
+                return Ok(outcome);
+            }
         }
 
-        Ok(())
+        Ok(outcome)
     }
 
     /// Execute a single hook
@@ -540,7 +601,7 @@ where
                 self.execute_command(cmd, &working_dir, &env, hook.timeout)
                     .map(|()| None)
                     .map_err(|e| {
-                        Error::HookExecution(format!("Hook '{}' command failed: {}", hook.name, e))
+                        wrap_hook_error(&format!("Hook '{}' command failed", hook.name), e)
                     })
             }
             (None, Some(script_path)) => {
@@ -562,10 +623,10 @@ where
                 )
                 .map(|()| content)
                 .map_err(|e| {
-                    Error::HookExecution(format!(
-                        "Hook '{}' script '{}' failed: {}",
-                        hook.name, script_path, e
-                    ))
+                    wrap_hook_error(
+                        &format!("Hook '{}' script '{}' failed", hook.name, script_path),
+                        e,
+                    )
                 })
             }
             (None, None) => Err(Error::HookExecution(format!(
@@ -681,11 +742,35 @@ where
         )
         .map(|()| processed_content)
         .map_err(|e| {
-            Error::HookExecution(format!(
-                "Hook '{}' script '{}' failed: {}",
-                hook.name, script_path, e
-            ))
+            wrap_hook_error(
+                &format!("Hook '{}' script '{}' failed", hook.name, script_path),
+                e,
+            )
         })
+    }
+}
+
+/// Add the hook's identity to a failure.
+///
+/// A script that ran and exited non-zero keeps its own variant: the CLI
+/// treats that failure as silent because the script already reported it.
+fn wrap_hook_error(context: &str, error: Error) -> Error {
+    match error {
+        Error::HookScriptFailed(message) => {
+            Error::HookScriptFailed(format!("{context}: {message}"))
+        }
+        other => Error::HookExecution(format!("{context}: {}", describe_error(&other))),
+    }
+}
+
+/// Render a hook failure without the `Error` variant's own prefix.
+///
+/// `HookExecution` renders as "Hook execution failed: <message>", which
+/// reads badly once the message already names the hook.
+fn describe_error(error: &Error) -> String {
+    match error {
+        Error::HookExecution(message) | Error::HookScriptFailed(message) => message.clone(),
+        other => other.to_string(),
     }
 }
 
@@ -1394,5 +1479,252 @@ mod tests {
 
         // Should have env vars set
         assert!(runner.env_vars.get("GUISU_SOURCE").is_some());
+    }
+
+    // ======================================================================
+    // Hook Failure Tests
+    // ======================================================================
+
+    /// Write an executable script into `dir`.
+    #[cfg(unix)]
+    fn write_script(dir: &std::path::Path, name: &str, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = dir.join(name);
+        fs::write(&path, body).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// A hook that runs `script` from the source directory.
+    #[cfg(unix)]
+    fn create_script_hook(
+        name: &str,
+        mode: HookMode,
+        failfast: bool,
+        order: i32,
+        script: &str,
+    ) -> Hook {
+        Hook {
+            name: HookName::new(name).unwrap(),
+            order,
+            platforms: vec![],
+            cmd: None,
+            script: Some(script.to_string()),
+            script_content: None,
+            env: IndexMap::new(),
+            failfast,
+            mode,
+            timeout: 0,
+        }
+    }
+
+    /// A script that exits non-zero is a script failure: the script itself
+    /// reported it, so the framework has nothing to add.
+    #[cfg(unix)]
+    #[test]
+    fn test_run_stage_reports_script_failure() {
+        let temp = TempDir::new().unwrap();
+        write_script(temp.path(), "fail.sh", "#!/bin/sh\nexit 3\n");
+
+        let collections = HookCollections {
+            pre: vec![create_script_hook(
+                "fail",
+                HookMode::Always,
+                true,
+                10,
+                "fail.sh",
+            )],
+            post: vec![],
+        };
+        let runner = HookRunner::new(&collections, temp.path());
+
+        let outcome = runner.run_stage(HookStage::Pre).unwrap();
+
+        assert_eq!(outcome.script_failures, 1);
+        assert_eq!(outcome.errors, Vec::<String>::new());
+        assert!(outcome.failed());
+    }
+
+    /// A failed hook is not recorded as executed, so the next run retries it.
+    #[cfg(unix)]
+    #[test]
+    fn test_failed_hook_is_not_marked_as_executed() {
+        let temp = TempDir::new().unwrap();
+        write_script(temp.path(), "fail.sh", "#!/bin/sh\nexit 1\n");
+
+        let collections = HookCollections {
+            pre: vec![create_script_hook(
+                "fail",
+                HookMode::Once,
+                true,
+                10,
+                "fail.sh",
+            )],
+            post: vec![],
+        };
+        let runner = HookRunner::new(&collections, temp.path());
+
+        runner.run_stage(HookStage::Pre).unwrap();
+
+        assert!(
+            runner.get_once_executed().is_empty(),
+            "a failed hook must not be recorded as executed"
+        );
+    }
+
+    /// A `failfast` hook that fails stops the stage before the next order
+    /// group runs.
+    #[cfg(unix)]
+    #[test]
+    fn test_failfast_hook_stops_the_stage() {
+        let temp = TempDir::new().unwrap();
+        write_script(temp.path(), "fail.sh", "#!/bin/sh\nexit 1\n");
+        write_script(temp.path(), "later.sh", "#!/bin/sh\ntouch later-marker\n");
+
+        let collections = HookCollections {
+            pre: vec![
+                create_script_hook("fail", HookMode::Always, true, 10, "fail.sh"),
+                create_script_hook("later", HookMode::Always, true, 20, "later.sh"),
+            ],
+            post: vec![],
+        };
+        let runner = HookRunner::new(&collections, temp.path());
+
+        let outcome = runner.run_stage(HookStage::Pre).unwrap();
+
+        assert!(outcome.aborted);
+        assert!(!temp.path().join("later-marker").exists());
+    }
+
+    /// Without `failfast`, the remaining hooks still run, but the stage
+    /// still reports the failure.
+    #[cfg(unix)]
+    #[test]
+    fn test_non_failfast_hook_continues_the_stage() {
+        let temp = TempDir::new().unwrap();
+        write_script(temp.path(), "fail.sh", "#!/bin/sh\nexit 1\n");
+        write_script(temp.path(), "later.sh", "#!/bin/sh\ntouch later-marker\n");
+
+        let collections = HookCollections {
+            pre: vec![
+                create_script_hook("fail", HookMode::Always, false, 10, "fail.sh"),
+                create_script_hook("later", HookMode::Always, true, 20, "later.sh"),
+            ],
+            post: vec![],
+        };
+        let runner = HookRunner::new(&collections, temp.path());
+
+        let outcome = runner.run_stage(HookStage::Pre).unwrap();
+
+        assert!(!outcome.aborted);
+        assert_eq!(outcome.script_failures, 1);
+        assert!(temp.path().join("later-marker").exists());
+    }
+
+    /// A hook that cannot run at all is reported by the framework: the
+    /// script produced no output of its own.
+    #[cfg(unix)]
+    #[test]
+    fn test_run_stage_reports_missing_script() {
+        let temp = TempDir::new().unwrap();
+
+        let collections = HookCollections {
+            pre: vec![create_script_hook(
+                "missing",
+                HookMode::Always,
+                true,
+                10,
+                "missing.sh",
+            )],
+            post: vec![],
+        };
+        let runner = HookRunner::new(&collections, temp.path());
+
+        let outcome = runner.run_stage(HookStage::Pre).unwrap();
+
+        assert_eq!(outcome.script_failures, 0);
+        assert_eq!(outcome.errors.len(), 1);
+        assert!(outcome.errors[0].contains("missing.sh"));
+        assert!(outcome.failed());
+    }
+
+    /// An invalid hook with `failfast` stops the stage at its own order:
+    /// the hooks before it still run, the ones after it do not.
+    #[cfg(unix)]
+    #[test]
+    fn test_invalid_hook_stops_the_stage_at_its_order() {
+        let temp = TempDir::new().unwrap();
+        write_script(
+            temp.path(),
+            "earlier.sh",
+            "#!/bin/sh\ntouch earlier-marker\n",
+        );
+        write_script(temp.path(), "later.sh", "#!/bin/sh\ntouch later-marker\n");
+
+        // A hook with both a `cmd` and a `script` is invalid.
+        let invalid = Hook {
+            name: HookName::new("invalid").unwrap(),
+            order: 20,
+            platforms: vec![],
+            cmd: Some("echo hi".to_string()),
+            script: Some("later.sh".to_string()),
+            script_content: None,
+            env: IndexMap::new(),
+            failfast: true,
+            mode: HookMode::Always,
+            timeout: 0,
+        };
+
+        let collections = HookCollections {
+            pre: vec![
+                create_script_hook("earlier", HookMode::Always, true, 10, "earlier.sh"),
+                invalid,
+                create_script_hook("later", HookMode::Always, true, 30, "later.sh"),
+            ],
+            post: vec![],
+        };
+        let runner = HookRunner::new(&collections, temp.path());
+
+        let outcome = runner.run_stage(HookStage::Pre).unwrap();
+
+        assert!(outcome.aborted);
+        assert_eq!(outcome.errors.len(), 1);
+        assert!(outcome.errors[0].contains("invalid"));
+        assert!(
+            temp.path().join("earlier-marker").exists(),
+            "the hooks before the invalid one still run"
+        );
+        assert!(
+            !temp.path().join("later-marker").exists(),
+            "the hooks after the invalid one do not run"
+        );
+    }
+
+    /// A failed `onchange` hook keeps its previous content hash, so the
+    /// next run retries it.
+    #[cfg(unix)]
+    #[test]
+    fn test_failed_onchange_hook_records_no_hash() {
+        let temp = TempDir::new().unwrap();
+        write_script(temp.path(), "fail.sh", "#!/bin/sh\nexit 1\n");
+
+        let collections = HookCollections {
+            pre: vec![create_script_hook(
+                "fail",
+                HookMode::OnChange,
+                true,
+                10,
+                "fail.sh",
+            )],
+            post: vec![],
+        };
+        let runner = HookRunner::new(&collections, temp.path());
+
+        runner.run_stage(HookStage::Pre).unwrap();
+
+        assert!(
+            runner.get_onchange_hashes().is_empty(),
+            "a failed hook must not record a content hash"
+        );
     }
 }

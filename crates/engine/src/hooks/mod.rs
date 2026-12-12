@@ -30,7 +30,7 @@ pub mod types;
 
 // Re-export main types for convenience
 pub use config::{Hook, HookCollections, HookMode, HookStage};
-pub use executor::{HookRunner, HookRunnerBuilder, NoOpRenderer, TemplateRenderer};
+pub use executor::{HookRunner, HookRunnerBuilder, NoOpRenderer, StageOutcome, TemplateRenderer};
 pub use loader::{HookLoader, load_for_comparison};
 pub use script::{display_script_name, is_template_script, render_script_body};
 pub use selection::{

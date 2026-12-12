@@ -1,0 +1,188 @@
+//! Integration tests for hook execution.
+//!
+//! A hook script that fails reports the failure itself, so guisu must not
+//! add a diagnostic on top of it. The command still fails, through the
+//! exit code.
+
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use assert_cmd::Command;
+use pretty_assertions::assert_eq;
+use serial_test::serial;
+use std::fs;
+use std::path::Path;
+use tempfile::TempDir;
+
+/// Write the minimal configuration the CLI expects in the source directory.
+fn write_config(source: &Path) {
+    fs::write(
+        source.join(".guisu.toml"),
+        "[age]\nidentity = \"~/.config/guisu/key.txt\"\n",
+    )
+    .unwrap();
+}
+
+/// Create a source directory with a single pre hook whose script fails.
+#[cfg(unix)]
+fn setup_failing_hook(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let source = root.join("source");
+    let dest = root.join("dest");
+    let hooks_dir = source.join(".guisu/hooks/pre");
+
+    fs::create_dir_all(hooks_dir.join("scripts")).unwrap();
+    fs::create_dir_all(source.join("home")).unwrap();
+    fs::create_dir_all(&dest).unwrap();
+    write_config(&source);
+    fs::write(
+        hooks_dir.join("scripts/fail.sh"),
+        "#!/bin/sh\necho 'the script says it failed'\nexit 1\n",
+    )
+    .unwrap();
+    fs::write(
+        hooks_dir.join("10-fail.toml"),
+        r#"
+name = "fail"
+script = "scripts/fail.sh"
+order = 10
+"#,
+    )
+    .unwrap();
+
+    (source, dest)
+}
+
+/// A failing hook script fails the command, quietly: the script's own
+/// output is the only diagnostic, and the exit code is non-zero.
+#[cfg(unix)]
+#[test]
+#[serial]
+fn failing_hook_script_fails_without_a_framework_diagnostic() {
+    let temp = TempDir::new().unwrap();
+    let (source, dest) = setup_failing_hook(temp.path());
+
+    let output = Command::cargo_bin("guisu")
+        .expect("guisu binary should build")
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .args([
+            "--source",
+            source.to_str().unwrap(),
+            "--dest",
+            dest.to_str().unwrap(),
+            "hooks",
+            "run",
+            "--yes",
+        ])
+        .output()
+        .expect("run hooks");
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a failed hook must fail the command"
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.is_empty(),
+        "guisu must not add a diagnostic of its own; stderr: {stderr}"
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("the script says it failed"),
+        "the script's own output must survive; stdout: {stdout}"
+    );
+    assert!(
+        !stdout.contains("All hooks completed!"),
+        "a failed hook must not be reported as a success; stdout: {stdout}"
+    );
+}
+
+/// A successful run reports success and exits zero.
+#[cfg(unix)]
+#[test]
+#[serial]
+fn successful_hook_exits_zero() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    let dest = temp.path().join("dest");
+    let hooks_dir = source.join(".guisu/hooks/pre");
+
+    fs::create_dir_all(&hooks_dir).unwrap();
+    fs::create_dir_all(&dest).unwrap();
+    write_config(&source);
+    fs::write(
+        hooks_dir.join("10-ok.toml"),
+        r#"
+name = "ok"
+cmd = "true"
+order = 10
+"#,
+    )
+    .unwrap();
+
+    let output = Command::cargo_bin("guisu")
+        .expect("guisu binary should build")
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .args([
+            "--source",
+            source.to_str().unwrap(),
+            "--dest",
+            dest.to_str().unwrap(),
+            "hooks",
+            "run",
+            "--yes",
+        ])
+        .output()
+        .expect("run hooks");
+
+    assert_eq!(output.status.code(), Some(0));
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("All hooks completed!"),
+        "a successful run should report success; stdout: {stdout}"
+    );
+}
+
+/// `guisu apply` still applies the files when a hook fails, but the run
+/// fails through the exit code and adds no diagnostic of its own.
+#[cfg(unix)]
+#[test]
+#[serial]
+fn apply_with_failing_hook_applies_files_and_exits_non_zero() {
+    let temp = TempDir::new().unwrap();
+    let (source, dest) = setup_failing_hook(temp.path());
+    fs::write(source.join("home/hello.txt"), "hello\n").unwrap();
+
+    let output = Command::cargo_bin("guisu")
+        .expect("guisu binary should build")
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .args([
+            "--source",
+            source.to_str().unwrap(),
+            "--dest",
+            dest.to_str().unwrap(),
+            "apply",
+        ])
+        .output()
+        .expect("run apply");
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a failed hook must fail apply"
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.is_empty(),
+        "guisu must not add a diagnostic of its own; stderr: {stderr}"
+    );
+
+    assert_eq!(
+        fs::read_to_string(dest.join("hello.txt")).unwrap(),
+        "hello\n",
+        "the files must still be applied"
+    );
+}

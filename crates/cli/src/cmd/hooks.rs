@@ -7,12 +7,15 @@ use anyhow::{Context, Result};
 use dialoguer::{Confirm, theme::ColorfulTheme};
 use guisu_config::Config;
 use guisu_core::platform::CURRENT_PLATFORM;
-use guisu_engine::hooks::{HookLoader, HookRunner, HookStage, TemplateRenderer, will_run};
+use guisu_engine::hooks::{
+    HookLoader, HookRunner, HookStage, StageOutcome, TemplateRenderer, will_run,
+};
 use guisu_engine::state::{HookState, HookStatePersistence, PersistentState};
 use owo_colors::OwoColorize;
 use std::io::IsTerminal;
 use std::path::Path;
 
+use crate::error::SilentFailure;
 use crate::ui::hooks::format_hook_list;
 use crate::ui::icons::StatusIcon;
 use crate::utils::hooks::HookBodies;
@@ -27,7 +30,11 @@ use crate::utils::path::SourceDirExt;
 /// - Database operations fail (saving state)
 /// - User confirmation input fails (when not skipped)
 /// - Template engine creation fails
-/// - Hook execution fails
+/// - A hook could not run at all (missing script, broken template, timeout)
+///
+/// A hook script that exited with a non-zero status is not an error the
+/// framework reports: the script printed its own diagnostics. It still
+/// fails the command, silently.
 pub fn run_hooks(
     source_dir: &Path,
     config: &Config,
@@ -56,7 +63,11 @@ pub fn run_hooks(
         return Ok(());
     }
 
-    execute_and_persist(source_dir, config, db, &collections)?;
+    let outcome = execute_and_persist(source_dir, config, db, &collections)?;
+
+    if outcome.failed() {
+        return Err(hook_failure(&outcome));
+    }
 
     println!(
         "\n{} {}",
@@ -65,6 +76,19 @@ pub fn run_hooks(
     );
 
     Ok(())
+}
+
+/// Translate a hook outcome into the failure the command reports
+///
+/// A script that exited non-zero reported the problem itself, so the
+/// framework stays quiet and only flips the exit code. A hook that could
+/// not run at all produced no output, so the framework reports it.
+pub(crate) fn hook_failure(outcome: &StageOutcome) -> anyhow::Error {
+    if outcome.errors.is_empty() {
+        return SilentFailure.into();
+    }
+
+    anyhow::anyhow!("{}", outcome.errors.join("; "))
 }
 
 /// Load hooks, apply the optional name filter, and print the early-exit messages
@@ -134,7 +158,7 @@ fn execute_and_persist(
     config: &Config,
     db: &mut dyn PersistentState,
     collections: &guisu_engine::hooks::HookCollections,
-) -> Result<()> {
+) -> Result<StageOutcome> {
     let mut persistence = HookStatePersistence::new(db);
     let mut state = persistence.load()?;
 
@@ -144,17 +168,15 @@ fn execute_and_persist(
         .template_renderer(renderer)
         .build();
 
+    let mut outcome = StageOutcome::default();
+
     if !collections.pre.is_empty() {
         println!("\n{}", "Running pre hooks...".bold());
-        runner
-            .run_stage(HookStage::Pre)
-            .context("Pre hooks failed")?;
+        outcome.merge(runner.run_stage(HookStage::Pre)?);
     }
     if !collections.post.is_empty() {
         println!("\n{}", "Running post hooks...".bold());
-        runner
-            .run_stage(HookStage::Post)
-            .context("Post hooks failed")?;
+        outcome.merge(runner.run_stage(HookStage::Post)?);
     }
 
     merge_runner_state(&runner, &mut state);
@@ -175,7 +197,7 @@ fn execute_and_persist(
         .save(&state)
         .context("Failed to save hook state")?;
 
-    Ok(())
+    Ok(outcome)
 }
 
 /// Print the "no hooks directory" help block shown when `.guisu/hooks/` is missing.
@@ -507,13 +529,13 @@ fn handle_hooks_stage(
     config: &Config,
     db: &mut dyn PersistentState,
     hook_stage: HookStage,
-) -> Result<()> {
+) -> Result<StageOutcome> {
     // Load hooks using HookLoader
     let loader = HookLoader::current_platform(source_dir);
 
     let Some(collections) = loader.load_if_exists().context("Failed to load hooks")? else {
         tracing::debug!("No hooks directory found, skipping");
-        return Ok(());
+        return Ok(StageOutcome::default());
     };
 
     let stage_hooks = match hook_stage {
@@ -522,7 +544,7 @@ fn handle_hooks_stage(
     };
     if stage_hooks.is_empty() {
         tracing::debug!(stage = hook_stage.name(), "No hooks configured, skipping");
-        return Ok(());
+        return Ok(StageOutcome::default());
     }
 
     // Load persistent state for hook execution tracking (using provided database)
@@ -538,6 +560,8 @@ fn handle_hooks_stage(
         .filter(|h| will_run(h, platform, &state.once_executed))
         .count();
 
+    let mut outcome = StageOutcome::default();
+
     // Only run hooks if there are active ones, but always update state
     if active_count > 0 {
         // Create hook runner with builder pattern and run the stage.
@@ -546,7 +570,7 @@ fn handle_hooks_stage(
             .template_renderer(HookBodies::new(source_dir, config)?)
             .persistent_state(state.once_executed.clone(), state.onchange_hashes.clone())
             .build();
-        runner.run_stage(hook_stage)?;
+        outcome = runner.run_stage(hook_stage)?;
 
         // Get newly executed hooks and merge with state
         merge_runner_state(&runner, &mut state);
@@ -557,7 +581,7 @@ fn handle_hooks_stage(
     state.update_with_collections(loader.hooks_dir(), collections)?;
     persistence.save(&state)?;
 
-    Ok(())
+    Ok(outcome)
 }
 
 /// Fold the runner's execution records into the persisted hook state.
@@ -588,12 +612,14 @@ fn merge_runner_state<R: TemplateRenderer + Sync>(
 /// - Loading hooks from the hooks directory fails
 /// - Database operations fail (loading or saving state)
 /// - Template engine creation fails
-/// - Pre hook execution fails
+///
+/// A hook that fails is reported through the returned [`StageOutcome`],
+/// not as an error.
 pub fn handle_hooks_pre(
     source_dir: &Path,
     config: &Config,
     db: &mut dyn PersistentState,
-) -> Result<()> {
+) -> Result<StageOutcome> {
     handle_hooks_stage(source_dir, config, db, HookStage::Pre)
 }
 
@@ -605,12 +631,14 @@ pub fn handle_hooks_pre(
 /// - Loading hooks from the hooks directory fails
 /// - Database operations fail (loading or saving state)
 /// - Template engine creation fails
-/// - Post hook execution fails
+///
+/// A hook that fails is reported through the returned [`StageOutcome`],
+/// not as an error.
 pub fn handle_hooks_post(
     source_dir: &Path,
     config: &Config,
     db: &mut dyn PersistentState,
-) -> Result<()> {
+) -> Result<StageOutcome> {
     handle_hooks_stage(source_dir, config, db, HookStage::Post)
 }
 
@@ -885,6 +913,149 @@ mode = "once"
         assert!(
             state.once_executed.contains("noop"),
             "mode=once hook should be recorded as executed"
+        );
+    }
+
+    /// A hook script that exits non-zero fails the command, but quietly:
+    /// the script reported the failure itself, so guisu only flips the
+    /// exit code.
+    #[cfg(unix)]
+    #[test]
+    fn test_run_hooks_fails_silently_when_script_fails() {
+        use guisu_engine::state::{HookStatePersistence, RedbPersistentState};
+
+        let temp = TempDir::new().unwrap();
+        let source_dir = temp.path();
+        let config = Config::default();
+
+        let hooks_dir = source_dir.hooks_dir();
+        fs::create_dir_all(hooks_dir.join("pre")).unwrap();
+        fs::write(
+            hooks_dir.join("pre/fail.sh"),
+            "#!/bin/sh\necho 'the script says it failed'\nexit 1\n",
+        )
+        .unwrap();
+        fs::write(
+            hooks_dir.join("pre/10-fail.toml"),
+            r#"
+name = "fail"
+script = "fail.sh"
+order = 10
+mode = "once"
+"#,
+        )
+        .unwrap();
+
+        let db_path = temp.path().join("state.redb");
+        let mut db = RedbPersistentState::new(&db_path).unwrap();
+
+        let error = run_hooks(source_dir, &config, &mut db, true, Some("fail")).unwrap_err();
+
+        assert!(
+            error.downcast_ref::<SilentFailure>().is_some(),
+            "a failing hook script must fail the command silently; got {error}"
+        );
+
+        let mut persistence = HookStatePersistence::new(&mut db);
+        let state = persistence.load().unwrap();
+        assert!(
+            !state.once_executed.contains("fail"),
+            "a failed hook must not be recorded as executed"
+        );
+    }
+
+    /// A hook that cannot run at all produced no output of its own, so
+    /// the framework reports it.
+    #[test]
+    fn test_run_hooks_reports_hook_that_cannot_run() {
+        use guisu_engine::state::RedbPersistentState;
+
+        let temp = TempDir::new().unwrap();
+        let source_dir = temp.path();
+        let config = Config::default();
+
+        let hooks_dir = source_dir.hooks_dir();
+        fs::create_dir_all(hooks_dir.join("pre")).unwrap();
+        fs::write(
+            hooks_dir.join("pre/10-missing.toml"),
+            r#"
+name = "missing"
+script = "missing.sh"
+order = 10
+"#,
+        )
+        .unwrap();
+
+        let db_path = temp.path().join("state.redb");
+        let mut db = RedbPersistentState::new(&db_path).unwrap();
+
+        let error = run_hooks(source_dir, &config, &mut db, true, Some("missing")).unwrap_err();
+
+        assert!(
+            error.downcast_ref::<SilentFailure>().is_none(),
+            "a hook that cannot run must be reported"
+        );
+        assert!(
+            error.to_string().contains("missing.sh"),
+            "the error should name the missing script; got {error}"
+        );
+    }
+
+    /// When a stage has both kinds of failure, the framework reports the
+    /// one it has to report and stays quiet about the script failure.
+    #[cfg(unix)]
+    #[test]
+    fn test_run_hooks_reports_only_the_framework_failure() {
+        use guisu_engine::state::RedbPersistentState;
+
+        let temp = TempDir::new().unwrap();
+        let source_dir = temp.path();
+        let config = Config::default();
+
+        let hooks_dir = source_dir.hooks_dir();
+        fs::create_dir_all(hooks_dir.join("pre")).unwrap();
+        fs::write(
+            hooks_dir.join("pre/fail.sh"),
+            "#!/bin/sh\necho 'the script says it failed'\nexit 1\n",
+        )
+        .unwrap();
+        fs::write(
+            hooks_dir.join("pre/10-fail.toml"),
+            r#"
+name = "fail"
+script = "fail.sh"
+order = 10
+failfast = false
+"#,
+        )
+        .unwrap();
+        fs::write(
+            hooks_dir.join("pre/20-missing.toml"),
+            r#"
+name = "missing"
+script = "missing.sh"
+order = 20
+failfast = false
+"#,
+        )
+        .unwrap();
+
+        let db_path = temp.path().join("state.redb");
+        let mut db = RedbPersistentState::new(&db_path).unwrap();
+
+        let error = run_hooks(source_dir, &config, &mut db, true, None).unwrap_err();
+
+        assert!(
+            error.downcast_ref::<SilentFailure>().is_none(),
+            "a hook that cannot run must be reported"
+        );
+        assert!(
+            error.to_string().contains("missing.sh"),
+            "the error should name the missing script; got {error}"
+        );
+        assert!(
+            !error.to_string().contains("fail.sh"),
+            "the script failure must stay silent; got {error}"
         );
     }
 }

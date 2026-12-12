@@ -96,7 +96,9 @@ fn finish_hook_process(display_name: &str, status: std::process::ExitStatus) -> 
         return Ok(());
     }
 
-    Err(Error::HookExecution(format!(
+    // The script already printed whatever went wrong on its own stderr, so
+    // this failure is reported through the exit code only.
+    Err(Error::HookScriptFailed(format!(
         "{display_name} exited with {status}"
     )))
 }

@@ -27,6 +27,12 @@ fn main() -> std::process::ExitCode {
         // `{e:#}` collapses the anyhow chain into `top: cause1: cause2`
         // which miette splits back out for its chain walk.
         Err(e) => {
+            // A hook script that failed reported the problem itself, so
+            // the framework only signals the failure through the exit
+            // code and stays quiet.
+            if e.downcast_ref::<guisu::SilentFailure>().is_some() {
+                return std::process::ExitCode::from(1);
+            }
             eprint!("{:?}", miette::Report::msg(format!("{e:#}")));
             std::process::ExitCode::from(1)
         }

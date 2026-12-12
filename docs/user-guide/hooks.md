@@ -139,8 +139,41 @@ platform subdirectories of `scripts/`.
 | --- | --- | --- |
 | `order` | derived from filename position | Lower runs first. Override explicitly in TOML. |
 | `env` | `{}` | Environment variables set for the hook (table of `KEY = "value"`). |
-| `failfast` | `true` | Stop the whole hook phase when this hook fails. |
+| `failfast` | `true` | Stop the remaining hooks of the stage when this hook fails. |
 | `timeout` | `0` | Seconds before the hook is killed. `0` = no timeout. |
+
+## Failure handling
+
+A hook script that exits with a non-zero status **fails the run**:
+
+- `guisu hooks run` exits with a non-zero status.
+- `guisu apply` still applies the files, but exits with a non-zero status.
+
+Guisu adds **no diagnostic of its own** for a script that ran and failed. The
+script's stdout and stderr are the report, so print the error where it
+happened:
+
+```bash
+#!/bin/bash
+set -euo pipefail
+
+if ! brew bundle --file ~/.Brewfile; then
+  echo "could not install the packages in ~/.Brewfile" >&2
+  exit 1
+fi
+```
+
+Two consequences of the failure are worth knowing:
+
+- A failed hook is **not recorded as executed**. The next `guisu apply` or
+  `guisu hooks run` retries it, whether it is `mode = "once"` or
+  `mode = "onchange"`.
+- `failfast` decides whether the **remaining hooks of the stage** still run.
+  It does not change the exit status: a failed hook always fails the command.
+
+The one case guisu does report is a hook that could not run at all — a missing
+script, a template that fails to render, a script that cannot be started, or a
+timeout. Those produce no script output, so guisu prints the reason.
 
 ## Environment variables
 

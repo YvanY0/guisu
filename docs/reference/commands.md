@@ -289,6 +289,10 @@ identities from `.guisu.toml` to decrypt. It also accepts `--dry-run`/`-n` and
 `guisu hooks run` flags: `--yes`/`-y` (skip confirmation). With no `HOOK`, every
 configured hook (pre + post) runs.
 
+A hook script that exits with a non-zero status fails the command with a
+non-zero exit status. Guisu prints nothing about it: the script's own output
+is the report. See [User Guide — Hooks](../user-guide/hooks.md#failure-handling).
+
 ## Global flags
 
 Most top-level commands accept:

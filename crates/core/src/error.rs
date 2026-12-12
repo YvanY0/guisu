@@ -344,6 +344,13 @@ pub enum Error {
     #[error("Hook execution failed: {0}")]
     HookExecution(String),
 
+    /// A hook script ran and exited with a non-zero status
+    ///
+    /// The script printed its own diagnostics, so the CLI reports this
+    /// failure through the exit code only and stays quiet.
+    #[error("{0}")]
+    HookScriptFailed(String),
+
     // ========== Variables Error ==========
     /// Variables loading error
     #[error("Variables error: {0}")]

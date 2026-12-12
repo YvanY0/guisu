@@ -13,9 +13,10 @@ pub(crate) mod stats;
 pub mod ui;
 pub(crate) mod utils;
 
+pub use error::SilentFailure;
+
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use owo_colors::OwoColorize;
 use std::path::{Path, PathBuf};
 
 use command::Command;
@@ -410,17 +411,15 @@ fn handle_apply_command(
     let config = context.config.clone();
     let source_dir = context.source_dir().to_path_buf();
 
+    let mut hook_outcome = guisu_engine::hooks::StageOutcome::default();
+
     // Handle pre-apply hooks
-    if should_run_hooks
-        && let Err(e) = cmd::hooks::handle_hooks_pre(&source_dir, &config, context.database_mut())
-    {
-        tracing::warn!("Pre-apply hooks failed: {}", e);
-        println!(
-            "{}: Pre-apply hooks encountered issues: {}",
-            "Warning".yellow(),
-            e
-        );
-        println!("Continuing with file application...\n");
+    if should_run_hooks {
+        hook_outcome.merge(cmd::hooks::handle_hooks_pre(
+            &source_dir,
+            &config,
+            context.database_mut(),
+        )?);
     }
 
     // Execute apply command and get stats
@@ -430,15 +429,12 @@ fn handle_apply_command(
     // Database will be automatically closed when RuntimeContext is dropped
 
     // Handle post-apply hooks
-    if should_run_hooks
-        && let Err(e) = cmd::hooks::handle_hooks_post(&source_dir, &config, context.database_mut())
-    {
-        tracing::warn!("Post-apply hooks failed: {}", e);
-        println!(
-            "{}: Post-apply hooks encountered issues: {}",
-            "Warning".yellow(),
-            e
-        );
+    if should_run_hooks {
+        hook_outcome.merge(cmd::hooks::handle_hooks_post(
+            &source_dir,
+            &config,
+            context.database_mut(),
+        )?);
     }
 
     // Print summary after hooks complete. A positional argument may be a
@@ -449,6 +445,13 @@ fn handle_apply_command(
     println!();
     let mut stdout = std::io::stdout();
     stats.print_summary(&mut stdout, dry_run);
+
+    // A hook that failed fails the command. The script reported the
+    // failure itself, so nothing is printed for it; a hook that could not
+    // run at all is reported by `hook_failure`.
+    if hook_outcome.failed() {
+        return Err(cmd::hooks::hook_failure(&hook_outcome));
+    }
 
     Ok(())
 }
