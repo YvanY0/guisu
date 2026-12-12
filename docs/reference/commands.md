@@ -148,10 +148,11 @@ Print the resolved source directory, working tree, destination directory, and ve
 
 > [!NOTE]
 > **How the age identity is reported**
-> The `Age` section lists the identities of the resolved configuration. When no
-> `[age] identity` is configured, it prints `not configured` — no built-in
-> default path is shown. `some files not found` means a *configured* identity
-> file is actually missing from disk.
+> The `Age` section lists the identity files in effect: the ones you configured
+> (`[age] identity` / `[age] identities`), or the default
+> `~/.config/guisu/key.txt` when you configured none. `not configured` means no
+> identity path could be determined at all. `some files not found` means a
+> listed identity file is actually missing from disk.
 
 
 
