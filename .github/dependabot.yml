@@ -10,6 +10,8 @@ updates:
     schedule:
       interval: "monthly"
       day: "monday"
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
         patterns:
@@ -25,6 +27,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     ignore:
       - dependency-name: "git2"
         # 0.20 -> 0.21 requires libgit2-sys rebuild; revisit when

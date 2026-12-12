@@ -1,0 +1,12 @@
+rules:
+  unpinned-uses:
+    disable: true
+  unpinned-images:
+    ignore:
+      - release.yml
+  template-injection:
+    ignore:
+      - release.yml
+  excessive-permissions:
+    ignore:
+      - release.yml
