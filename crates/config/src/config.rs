@@ -230,7 +230,7 @@ impl Default for UiConfig {
 ///
 /// # Post-quantum age identity
 /// [age]
-/// identity = "~/.local/share/guisu/key.txt"
+/// identity = "~/.config/guisu/key.txt"
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AgeConfig {
@@ -733,16 +733,42 @@ impl Config {
         Ok(recipients)
     }
 
+    /// Identity file paths in effect.
+    ///
+    /// Uses the configured `[age] identity` / `[age] identities` paths when
+    /// present. Otherwise returns the default identity in the config directory.
+    #[must_use]
+    pub fn age_identity_paths(&self) -> Vec<PathBuf> {
+        let mut identity_paths = Vec::new();
+
+        if let Some(ref identity) = self.age.identity {
+            identity_paths.push(identity.clone());
+        }
+
+        if let Some(ref identities) = self.age.identities {
+            identity_paths.extend(identities.clone());
+        }
+
+        if identity_paths.is_empty()
+            && let Some(default_path) = crate::dirs::default_age_identity()
+        {
+            identity_paths.push(default_path);
+        }
+
+        identity_paths
+    }
+
     /// Load all age identities from configuration
     ///
     /// Loads identities from all configured identity files, supporting both
     /// single `identity` and multiple `identities` configurations.
-    /// Each identity file may contain multiple keys.
+    /// Each identity file may contain multiple keys. When none are configured,
+    /// the default identity in the config directory is used.
     ///
     /// # Returns
     ///
-    /// - `Ok(Vec<Identity>)` - All loaded identities from all configured files
-    /// - `Err(_)` - If no identities are configured or loading fails
+    /// - `Ok(Vec<Identity>)` - All loaded identities from all effective identity files
+    /// - `Err(_)` - If no identity path can be determined or loading fails
     ///
     /// # Examples
     ///
@@ -763,27 +789,18 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// Returns error if no identities are configured or loading fails
+    /// Returns error if no identity path can be determined or loading fails
     pub fn age_identities(&self) -> Result<Vec<guisu_crypto::Identity>> {
         use guisu_crypto::load_identities;
 
-        // Collect all configured identity paths
-        let mut identity_paths = Vec::new();
+        let identity_paths = self.age_identity_paths();
 
-        if let Some(ref identity) = self.age.identity {
-            identity_paths.push(identity.clone());
-        }
-
-        if let Some(ref identities) = self.age.identities {
-            identity_paths.extend(identities.clone());
-        }
-
-        // Check if any identities are configured
         if identity_paths.is_empty() {
             return Err(guisu_core::Error::InvalidConfig {
-                message: "no identity file configured. Add to your .guisu.toml: \
-                         [age] identity = \"~/.config/guisu/key.txt\". \
-                         Generate age key with: guisu age generate"
+                message: "could not determine an age identity path. \
+                          Add to your .guisu.toml: \
+                          [age] identity = \"~/.config/guisu/key.txt\". \
+                          Generate age key with: guisu age generate"
                     .to_string(),
             });
         }
@@ -1419,15 +1436,31 @@ identity = "./key.txt"
     }
 
     #[test]
-    fn test_age_identities_none_configured() {
-        let config = Config::default();
-        let result = config.age_identities();
+    fn test_age_identity_paths_uses_configured_identity() {
+        let mut config = Config::default();
+        config.age.identity = Some(PathBuf::from("/configured/key.txt"));
 
-        assert!(result.is_err());
-        if let Err(e) = result {
-            let err_msg = e.to_string();
-            assert!(err_msg.contains("no identity file configured"));
-        }
+        assert_eq!(
+            config.age_identity_paths(),
+            vec![PathBuf::from("/configured/key.txt")]
+        );
+    }
+
+    #[test]
+    fn test_age_identity_paths_uses_configured_identities() {
+        let mut config = Config::default();
+        config.age.identities = Some(vec![
+            PathBuf::from("/configured/key1.txt"),
+            PathBuf::from("/configured/key2.txt"),
+        ]);
+
+        assert_eq!(
+            config.age_identity_paths(),
+            vec![
+                PathBuf::from("/configured/key1.txt"),
+                PathBuf::from("/configured/key2.txt"),
+            ]
+        );
     }
 
     #[test]

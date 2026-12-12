@@ -159,10 +159,12 @@ pub enum Error {
     #[error(
         "Identity file not found: {path}\n\
          \n\
+         The default identity lives at ~/.config/guisu/key.txt.\n\
+         \n\
          To fix this:\n\
          1. Generate a new identity:    guisu age generate\n\
          2. Or check the file path:     ls {path}\n\
-         3. Or configure in .guisu.toml:\n\
+         3. Or override it in .guisu.toml:\n\
          \n\
          [age]\n\
          identity = \"{path}\""
@@ -262,9 +264,11 @@ pub enum Error {
     #[error(
         "No identity available for decryption\n\
          \n\
+         The default identity is ~/.config/guisu/key.txt.\n\
+         \n\
          To fix this:\n\
          1. Generate a new identity:  guisu age generate\n\
-         2. Or configure an existing identity in .guisu.toml:\n\
+         2. Or override it in .guisu.toml:\n\
          \n\
          [age]\n\
          identity = \"~/.config/guisu/key.txt\""

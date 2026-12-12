@@ -322,12 +322,7 @@ fn get_os_name() -> String {
 
 /// Get age encryption information
 fn get_age_info(config: &Config, all: bool) -> AgeInfo {
-    let identity_paths: Vec<&PathBuf> = config
-        .age
-        .identity
-        .iter()
-        .chain(config.age.identities.iter().flatten())
-        .collect();
+    let identity_paths = config.age_identity_paths();
 
     if identity_paths.is_empty() {
         return AgeInfo {
@@ -960,12 +955,17 @@ mod tests {
     }
 
     #[test]
-    fn test_get_age_info_without_configured_identity() {
-        let config = Config::default();
+    fn test_get_age_info_with_configured_identity() {
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        let identity_path = temp_dir.path().join("key.txt");
+        std::fs::write(&identity_path, "").unwrap();
+
+        let mut config = Config::default();
+        config.age.identity = Some(identity_path.clone());
 
         let age = get_age_info(&config, false);
 
-        assert_eq!(age.identities.len(), 0);
-        assert!(!age.all_files_exist);
+        assert_eq!(age.identities, vec![identity_path.display().to_string()]);
+        assert!(age.all_files_exist);
     }
 }

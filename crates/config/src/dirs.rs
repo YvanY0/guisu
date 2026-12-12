@@ -28,6 +28,21 @@ pub fn data_dir() -> Option<PathBuf> {
     }
 }
 
+/// Get the guisu config directory
+///
+/// Returns `$XDG_CONFIG_HOME/guisu` or `~/.config/guisu`
+#[must_use]
+pub fn config_dir() -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        BaseDirectories::with_prefix("guisu").get_config_home()
+    }
+    #[cfg(windows)]
+    {
+        dirs_crate::config_dir().map(|p| p.join("guisu"))
+    }
+}
+
 /// Get the guisu state directory
 ///
 /// Returns `$XDG_STATE_HOME/guisu` or `~/.local/state/guisu`
@@ -61,10 +76,12 @@ pub fn default_config_file() -> Option<PathBuf> {
 
 /// Get the default age identity file path
 ///
-/// Returns `$XDG_DATA_HOME/guisu/key.txt` or `~/.local/share/guisu/key.txt`
+/// Returns `$XDG_CONFIG_HOME/guisu/key.txt` or `~/.config/guisu/key.txt`.
+/// The identity deliberately lives outside the default source repo, which is
+/// the data directory, so a `git add` in the dotfiles repo cannot publish it.
 #[must_use]
 pub fn default_age_identity() -> Option<PathBuf> {
-    data_dir().map(|d| d.join("key.txt"))
+    config_dir().map(|d| d.join("key.txt"))
 }
 
 #[cfg(test)]
@@ -85,6 +102,21 @@ mod tests {
         assert!(
             path.to_string_lossy().contains("guisu"),
             "data_dir path should contain 'guisu': {path:?}"
+        );
+    }
+
+    #[test]
+    fn test_config_dir_returns_some() {
+        let dir = config_dir();
+        assert!(
+            dir.is_some(),
+            "config_dir should return Some in normal environment"
+        );
+
+        let path = dir.unwrap();
+        assert!(
+            path.to_string_lossy().contains("guisu"),
+            "config_dir path should contain 'guisu': {path:?}"
         );
     }
 
@@ -186,14 +218,27 @@ mod tests {
     }
 
     #[test]
-    fn test_default_age_identity_is_child_of_data_dir() {
+    fn test_default_age_identity_is_child_of_config_dir() {
+        let config = config_dir();
+        let key = default_age_identity();
+
+        if let (Some(config_path), Some(key_path)) = (config, key) {
+            assert!(
+                key_path.starts_with(&config_path),
+                "age identity should be inside config dir.\nConfig: {config_path:?}\nKey: {key_path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_default_age_identity_is_not_in_data_dir() {
         let data = data_dir();
         let key = default_age_identity();
 
         if let (Some(data_path), Some(key_path)) = (data, key) {
             assert!(
-                key_path.starts_with(&data_path),
-                "age identity should be inside data dir.\nData: {data_path:?}\nKey: {key_path:?}"
+                !key_path.starts_with(&data_path),
+                "age identity must live outside the default source dir.\nData: {data_path:?}\nKey: {key_path:?}"
             );
         }
     }
@@ -257,6 +302,7 @@ mod tests {
     fn test_all_functions_called() {
         // Call all public functions to ensure they work
         let _ = data_dir();
+        let _ = config_dir();
         let _ = state_dir();
         let _ = default_source_dir();
         let _ = default_config_file();

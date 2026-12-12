@@ -4,7 +4,7 @@ Guisu uses [age](https://age-encryption.org/) for symmetric and asymmetric encry
 
 > [!WARNING]
 > **Do not commit your age key**
-> The age identity file is the only thing that can decrypt your secrets. Never commit it to the dotfiles repo; keep it in `~/.local/share/guisu/` (the default location, outside the source) or in a hardware token. If you lose the identity, the encrypted files are gone.
+> The age identity file is the only thing that can decrypt your secrets. Never commit it to the dotfiles repo. Keep it outside the source repository: the default location is `~/.config/guisu/key.txt`. A hardware token also works. If you lose the identity, the encrypted files are gone.
 
 
 
@@ -15,13 +15,27 @@ guisu age generate
 ```
 
 This writes a post-quantum age identity to the identity configured in
-`.guisu.toml` (`[age] identity`), or to `~/.local/share/guisu/key.txt` (the
-default data directory) when no identity is configured, and prints the PQ
+`.guisu.toml` (`[age] identity`), or to `~/.config/guisu/key.txt` (the
+default config directory) when no identity is configured, and prints the PQ
 recipient. Pass `-o PATH` to write elsewhere.
 
 > [!NOTE]
 > `guisu age generate` never overwrites an existing key. Guisu now accepts only
 > post-quantum age identities and recipients.
+
+## Legacy identity location
+
+Older releases wrote the default identity to
+`~/.local/share/guisu/key.txt`. That directory is also the default source
+repo, so an untracked key there can be published by a `git add`. Guisu still
+reads that file when the new default does not exist and prints a warning
+telling you to move it. Move it out of the repo:
+
+```bash
+mv ~/.local/share/guisu/key.txt ~/.config/guisu/key.txt
+```
+
+Guisu never moves or overwrites the identity for you.
 
 ## Add an encrypted file
 
@@ -69,9 +83,9 @@ stdin. The output is safe to commit. Decryption happens at render time and the p
 [age]
 recipients = [
     "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p",
-    "age1j0p6m6j3xcfua6jn8u6vnn7qk8h0qg5k7z2q3w..."
+    "age1pq...",
 ]
-identity = "~/.local/share/guisu/key.txt"
+identity = "~/.config/guisu/key.txt"
 ```
 
 Guisu encrypts to every recipient; any one identity can decrypt. Use this to give multiple machines access to the same secrets without sharing a private key.

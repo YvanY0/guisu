@@ -15,7 +15,7 @@ progress = true
 editor = "nvim"
 
 [age]
-identity = "~/.local/share/guisu/key.txt"
+identity = "~/.config/guisu/key.txt"
 derive = true
 
 [bitwarden]
@@ -30,6 +30,8 @@ global = [".git", ".DS_Store"]
 darwin = ["Thumbs.db"]
 linux = ["*~"]
 ```
+
+`[age] identity` overrides the default identity path, `~/.config/guisu/key.txt`.
 
 ## Sections
 

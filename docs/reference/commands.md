@@ -251,7 +251,7 @@ pull-then-forget workflows.
 
 | Subcommand | Purpose |
 | --- | --- |
-| `guisu age generate [-o FILE]` | Create a new post-quantum age identity (default: the identity configured in `.guisu.toml`, else `~/.local/share/guisu/key.txt`). Existing keys are never overwritten. |
+| `guisu age generate [-o FILE]` | Create a new post-quantum age identity (default: the identity configured in `.guisu.toml`, else `~/.config/guisu/key.txt`). Existing keys are never overwritten. |
 | `guisu age show` | Print the public key for the current identity. |
 | `guisu age encrypt [VALUE]` | Encrypt a value to the inline `age:base64,...` format. |
 | `guisu age decrypt VALUE` | Decrypt an inline-encrypted value. |

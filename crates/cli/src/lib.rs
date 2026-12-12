@@ -208,7 +208,7 @@ pub enum AgeCommands {
         /// Can be specified multiple times to encrypt for multiple recipients.
         ///
         /// Example:
-        ///   --recipient age1pq...
+        ///   --recipients age1pq...
         #[arg(short, long)]
         recipients: Vec<String>,
     },
