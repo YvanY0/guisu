@@ -1,10 +1,10 @@
 # Encryption
 
-Guisu uses [age](https://age-encryption.org/) for symmetric and asymmetric encryption. Files marked with the `.age` suffix are decrypted on apply.
+Guisu uses [age](https://age-encryption.org/) for asymmetric encryption. Files marked with the `.age` suffix are decrypted on apply.
 
 > [!WARNING]
 > **Do not commit your age key**
-> The age identity file is the only thing that can decrypt your secrets. Never commit it to the dotfiles repo; keep it in `~/.local/share/guisu/` (the default location, outside the source) or in a hardware token. If you lose the identity, the encrypted files are gone.
+> The age identity file is the only thing that can decrypt your secrets. Never commit it to the dotfiles repo. Keep it outside the source repository: the default location is `~/.config/guisu/key.txt`. A hardware token also works. If you lose the identity, the encrypted files are gone.
 
 
 
@@ -15,9 +15,13 @@ guisu age generate
 ```
 
 This writes a post-quantum age identity to the identity configured in
-`.guisu.toml` (`[age] identity`), or to `~/.local/share/guisu/key.txt` (the
-default data directory) when no identity is configured, and prints the PQ
+`.guisu.toml` (`[age] identity`), or to `~/.config/guisu/key.txt` (the
+default config directory) when no identity is configured, and prints the PQ
 recipient. Pass `-o PATH` to write elsewhere.
+
+The default identity must exist at `~/.config/guisu/key.txt`. A missing
+identity file is an error that names the path that was looked for. The key
+must stay outside the source repository so a `git add` cannot publish it.
 
 > [!NOTE]
 > `guisu age generate` never overwrites an existing key. Guisu now accepts only
@@ -69,9 +73,9 @@ stdin. The output is safe to commit. Decryption happens at render time and the p
 [age]
 recipients = [
     "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p",
-    "age1j0p6m6j3xcfua6jn8u6vnn7qk8h0qg5k7z2q3w..."
+    "age1pq...",
 ]
-identity = "~/.local/share/guisu/key.txt"
+identity = "~/.config/guisu/key.txt"
 ```
 
 Guisu encrypts to every recipient; any one identity can decrypt. Use this to give multiple machines access to the same secrets without sharing a private key.

@@ -33,13 +33,11 @@ pub fn generate(output: Option<PathBuf>, config: &Config) -> Result<()> {
     let output_path = if let Some(path) = output {
         path
     } else {
-        configured_identity_path(config)
-            .or_else(guisu_config::dirs::default_age_identity)
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Could not determine config directory. Please specify output path with --output."
-                )
-            })?
+        config.age_identity_paths().into_iter().next().ok_or_else(|| {
+            anyhow::anyhow!(
+                "Could not determine config directory. Please specify output path with --output."
+            )
+        })?
     };
 
     let identity = Identity::generate();
@@ -83,22 +81,6 @@ pub fn generate(output: Option<PathBuf>, config: &Config) -> Result<()> {
     println!("\nKeep your private key secure!");
     println!("Share your public key with others to allow them to encrypt files for you.");
     Ok(())
-}
-
-/// The identity path configured in `.guisu.toml`, if any.
-fn configured_identity_path(config: &Config) -> Option<PathBuf> {
-    config
-        .age
-        .identity
-        .as_ref()
-        .or_else(|| {
-            config
-                .age
-                .identities
-                .as_ref()
-                .and_then(|identities| identities.first())
-        })
-        .cloned()
 }
 
 /// Show configured age public keys.
@@ -459,7 +441,7 @@ mod tests {
                 .unwrap();
         config.age.identity = None;
         assert_eq!(
-            configured_identity_path(&config),
+            config.age_identity_paths().first().cloned(),
             Some(temp.path().join("keys/identity.txt"))
         );
     }

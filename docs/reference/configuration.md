@@ -26,7 +26,7 @@ The full schema of `.guisu.toml`. Every key is optional; Guisu applies a default
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `identity` | path | — | Post-quantum age identity file. |
+| `identity` | path | `~/.config/guisu/key.txt` | Overrides the default identity path. A missing identity file is an error. |
 | `identities` | list of path (nullable) | `null` | Multiple identity files; any one can decrypt. |
 | `recipient` | string | — | Single post-quantum age recipient. |
 | `recipients` | list of string | `[]` | Multiple post-quantum recipients; encryption writes to all. |
@@ -86,6 +86,8 @@ Precedence, highest first:
 3. `.guisu.toml` in the source directory (rendered as a template if `.guisu.toml.j2`).
 4. Per-platform variables from `.guisu/variables/` and ignores from `.guisu/ignores.toml`.
 5. Defaults (compiled in).
+
+By default the config file is `<source>/.guisu.toml` (or `.guisu.toml.j2`), inside the source repository on purpose; `--config` / `GUISU_CONFIG` can point at a file elsewhere.
 
 Run `guisu info --all` to see the merged result.
 

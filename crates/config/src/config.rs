@@ -230,7 +230,7 @@ impl Default for UiConfig {
 ///
 /// # Post-quantum age identity
 /// [age]
-/// identity = "~/.local/share/guisu/key.txt"
+/// identity = "~/.config/guisu/key.txt"
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AgeConfig {
@@ -418,6 +418,91 @@ impl Config {
         Ok(config)
     }
 
+    /// Parse TOML config and merge per-platform variables and ignores
+    ///
+    /// Like [`Self::from_toml_str`], but also merges variables from
+    /// `.guisu/variables/` and ignore patterns from `.guisu/ignores.toml`,
+    /// both read from `source_dir`. This is the shared entry point for
+    /// rendered config templates.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if TOML parsing fails
+    pub fn from_toml_str_with_variables(toml_content: &str, source_dir: &Path) -> Result<Self> {
+        let mut config = Self::from_toml_str(toml_content, source_dir)?;
+        config.merge_platform_sources(source_dir);
+        Ok(config)
+    }
+
+    /// Load configuration from an explicit config file
+    ///
+    /// Reads `config_path` instead of `<source_dir>/.guisu.toml` and merges
+    /// per-platform variables and ignores from `source_dir`. Template
+    /// (`.j2`) files must be rendered by the CLI layer first.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if the file is missing, cannot be read, or is invalid TOML
+    pub fn load_from_path(config_path: &Path, source_dir: &Path) -> Result<Self> {
+        if !config_path.exists() {
+            return Err(guisu_core::Error::InvalidConfig {
+                message: format!(
+                    "configuration file not found: {} (given by --config or GUISU_CONFIG)",
+                    config_path.display()
+                ),
+            });
+        }
+
+        if config_path.extension().and_then(std::ffi::OsStr::to_str) == Some("j2") {
+            return Err(guisu_core::Error::InvalidConfig {
+                message: format!(
+                    "configuration template must be rendered by the CLI layer: {}",
+                    config_path.display()
+                ),
+            });
+        }
+
+        let content = fs::read_to_string(config_path).map_err(|e| guisu_core::Error::FileRead {
+            path: config_path.to_path_buf(),
+            source: e,
+        })?;
+
+        Self::from_toml_str_with_variables(&content, source_dir)
+    }
+
+    /// Merge per-platform variables and ignores from the source directory
+    fn merge_platform_sources(&mut self, source_dir: &Path) {
+        let platform = CURRENT_PLATFORM.os;
+        let guisu_dir = source_dir.join(".guisu");
+        if !guisu_dir.exists() {
+            return;
+        }
+
+        match load_variables(&guisu_dir, platform) {
+            Ok(loaded_vars) => {
+                // Platform files override config file within the same section
+                for (key, value) in loaded_vars {
+                    self.variables.insert(key, value);
+                }
+            }
+            Err(e) => {
+                tracing::debug!("Failed to load platform variables: {}", e);
+            }
+        }
+
+        match crate::ignores::IgnoresConfig::load(source_dir) {
+            Ok(ignores_config) => {
+                self.ignore.global.extend(ignores_config.global);
+                self.ignore.darwin.extend(ignores_config.darwin);
+                self.ignore.linux.extend(ignores_config.linux);
+                self.ignore.windows.extend(ignores_config.windows);
+            }
+            Err(e) => {
+                tracing::debug!("Failed to load ignores: {}", e);
+            }
+        }
+    }
+
     /// Load configuration from source directory (.guisu.toml)
     ///
     /// This method looks for .guisu.toml in the source directory and parses it directly.
@@ -594,46 +679,19 @@ impl Config {
     /// # Errors
     ///
     /// Returns error if config loading or variable merging fails
-    pub fn load_with_variables(_config_path: Option<&Path>, source_dir: &Path) -> Result<Self> {
-        // 1. Load config from source directory (.guisu.toml or .guisu.toml.j2)
-        // This already includes [variables] from the config file
+    pub fn load_with_variables(config_path: Option<&Path>, source_dir: &Path) -> Result<Self> {
+        // 1. Load the config file. An explicit path wins over the source-dir
+        //    default, and a missing explicit path is an error. The explicit
+        //    loader already merges platform variables and ignores.
+        if let Some(path) = config_path {
+            return Self::load_from_path(path, source_dir);
+        }
+
         let mut config = Self::load_from_source(source_dir)?;
 
-        // 2. Load platform-specific variables from .guisu/variables/*.toml
-        // These will be merged with the variables from the config file
-        let platform = CURRENT_PLATFORM.os;
-
-        // Load variables from .guisu/variables directory
-        let guisu_dir = source_dir.join(".guisu");
-        if guisu_dir.exists() {
-            match load_variables(&guisu_dir, platform) {
-                Ok(loaded_vars) => {
-                    // Merge platform variables with config variables
-                    // Platform files override config file within the same section
-                    for (key, value) in loaded_vars {
-                        config.variables.insert(key, value);
-                    }
-                }
-                Err(e) => {
-                    tracing::debug!("Failed to load platform variables: {}", e);
-                }
-            }
-
-            // 3. Load ignore patterns from .guisu/ignores.toml
-            match crate::ignores::IgnoresConfig::load(source_dir) {
-                Ok(ignores_config) => {
-                    // Merge loaded ignores with config ignores
-                    // .guisu/ignores.toml patterns are appended to config file patterns
-                    config.ignore.global.extend(ignores_config.global);
-                    config.ignore.darwin.extend(ignores_config.darwin);
-                    config.ignore.linux.extend(ignores_config.linux);
-                    config.ignore.windows.extend(ignores_config.windows);
-                }
-                Err(e) => {
-                    tracing::debug!("Failed to load ignores: {}", e);
-                }
-            }
-        }
+        // 2. Merge platform-specific variables and ignore patterns. These
+        //    always come from the source directory.
+        config.merge_platform_sources(source_dir);
 
         Ok(config)
     }
@@ -733,16 +791,42 @@ impl Config {
         Ok(recipients)
     }
 
+    /// Identity file paths in effect.
+    ///
+    /// Uses the configured `[age] identity` / `[age] identities` paths when
+    /// present. Otherwise returns the default identity in the config directory.
+    #[must_use]
+    pub fn age_identity_paths(&self) -> Vec<PathBuf> {
+        let mut identity_paths = Vec::new();
+
+        if let Some(ref identity) = self.age.identity {
+            identity_paths.push(identity.clone());
+        }
+
+        if let Some(ref identities) = self.age.identities {
+            identity_paths.extend(identities.clone());
+        }
+
+        if identity_paths.is_empty()
+            && let Some(default_path) = crate::dirs::default_age_identity()
+        {
+            identity_paths.push(default_path);
+        }
+
+        identity_paths
+    }
+
     /// Load all age identities from configuration
     ///
     /// Loads identities from all configured identity files, supporting both
     /// single `identity` and multiple `identities` configurations.
-    /// Each identity file may contain multiple keys.
+    /// Each identity file may contain multiple keys. When none are configured,
+    /// the default identity in the config directory is used.
     ///
     /// # Returns
     ///
-    /// - `Ok(Vec<Identity>)` - All loaded identities from all configured files
-    /// - `Err(_)` - If no identities are configured or loading fails
+    /// - `Ok(Vec<Identity>)` - All loaded identities from all effective identity files
+    /// - `Err(_)` - If no identity path can be determined or loading fails
     ///
     /// # Examples
     ///
@@ -763,27 +847,18 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// Returns error if no identities are configured or loading fails
+    /// Returns error if no identity path can be determined or loading fails
     pub fn age_identities(&self) -> Result<Vec<guisu_crypto::Identity>> {
         use guisu_crypto::load_identities;
 
-        // Collect all configured identity paths
-        let mut identity_paths = Vec::new();
+        let identity_paths = self.age_identity_paths();
 
-        if let Some(ref identity) = self.age.identity {
-            identity_paths.push(identity.clone());
-        }
-
-        if let Some(ref identities) = self.age.identities {
-            identity_paths.extend(identities.clone());
-        }
-
-        // Check if any identities are configured
         if identity_paths.is_empty() {
             return Err(guisu_core::Error::InvalidConfig {
-                message: "no identity file configured. Add to your .guisu.toml: \
-                         [age] identity = \"~/.config/guisu/key.txt\". \
-                         Generate age key with: guisu age generate"
+                message: "could not determine an age identity path. \
+                          Add to your .guisu.toml: \
+                          [age] identity = \"~/.config/guisu/key.txt\". \
+                          Generate age key with: guisu age generate"
                     .to_string(),
             });
         }
@@ -1363,6 +1438,46 @@ identity = "./key.txt"
     }
 
     #[test]
+    fn test_load_with_variables_honours_explicit_path() {
+        let source_dir = TempDir::new().unwrap();
+        fs::write(
+            source_dir.path().join(".guisu.toml"),
+            "[general]\ncolor = true\n",
+        )
+        .unwrap();
+
+        let other_dir = TempDir::new().unwrap();
+        let explicit_path = other_dir.path().join("custom.toml");
+        fs::write(
+            &explicit_path,
+            "[general]\ncolor = false\n[variables]\nfrom_custom = \"yes\"\n",
+        )
+        .unwrap();
+
+        let config = Config::load_with_variables(Some(&explicit_path), source_dir.path()).unwrap();
+
+        // Values come from the explicit file, not the source-dir default.
+        assert!(!config.general.color);
+        assert_eq!(
+            config.variables.get("from_custom"),
+            Some(&serde_json::json!("yes"))
+        );
+    }
+
+    #[test]
+    fn test_load_with_variables_missing_explicit_path_names_it() {
+        let source_dir = TempDir::new().unwrap();
+        let missing_path = source_dir.path().join("does-not-exist.toml");
+
+        let err = Config::load_with_variables(Some(&missing_path), source_dir.path())
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("not found"));
+        assert!(err.contains("does-not-exist.toml"));
+    }
+
+    #[test]
     fn test_source_dir_and_dest_dir_accessors() {
         let mut config = Config::default();
         assert!(config.source_dir().is_none());
@@ -1419,15 +1534,31 @@ identity = "./key.txt"
     }
 
     #[test]
-    fn test_age_identities_none_configured() {
-        let config = Config::default();
-        let result = config.age_identities();
+    fn test_age_identity_paths_uses_configured_identity() {
+        let mut config = Config::default();
+        config.age.identity = Some(PathBuf::from("/configured/key.txt"));
 
-        assert!(result.is_err());
-        if let Err(e) = result {
-            let err_msg = e.to_string();
-            assert!(err_msg.contains("no identity file configured"));
-        }
+        assert_eq!(
+            config.age_identity_paths(),
+            vec![PathBuf::from("/configured/key.txt")]
+        );
+    }
+
+    #[test]
+    fn test_age_identity_paths_uses_configured_identities() {
+        let mut config = Config::default();
+        config.age.identities = Some(vec![
+            PathBuf::from("/configured/key1.txt"),
+            PathBuf::from("/configured/key2.txt"),
+        ]);
+
+        assert_eq!(
+            config.age_identity_paths(),
+            vec![
+                PathBuf::from("/configured/key1.txt"),
+                PathBuf::from("/configured/key2.txt"),
+            ]
+        );
     }
 
     #[test]

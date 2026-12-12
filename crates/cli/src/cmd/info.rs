@@ -94,16 +94,28 @@ pub struct InfoCommand {
 impl Command for InfoCommand {
     type Output = ();
     fn execute(&self, context: &mut RuntimeContext) -> anyhow::Result<()> {
-        run_impl(context.source_dir(), &context.config, self.all, self.json)
+        run_impl(
+            context.source_dir(),
+            context.config_file(),
+            &context.config,
+            self.all,
+            self.json,
+        )
     }
 }
 
 /// Run the info command implementation
-fn run_impl(source_dir: &Path, config: &Config, all: bool, json: bool) -> Result<()> {
+fn run_impl(
+    source_dir: &Path,
+    config_file: Option<&Path>,
+    config: &Config,
+    all: bool,
+    json: bool,
+) -> Result<()> {
     // Validate configuration
-    validate_configuration(source_dir)?;
+    validate_configuration(source_dir, config_file)?;
 
-    let info = gather_info(source_dir, config, all);
+    let info = gather_info(source_dir, config_file, config, all);
 
     if json {
         display_json(&info, config, all)?;
@@ -115,11 +127,16 @@ fn run_impl(source_dir: &Path, config: &Config, all: bool, json: bool) -> Result
 }
 
 /// Gather all system information
-fn gather_info(source_dir: &Path, config: &Config, all: bool) -> InfoData {
+fn gather_info(
+    source_dir: &Path,
+    config_file: Option<&Path>,
+    config: &Config,
+    all: bool,
+) -> InfoData {
     debug!("Gathering system information");
 
     let guisu_version = env!("CARGO_PKG_VERSION").to_string();
-    let config_file_path = find_config_file(source_dir);
+    let config_file_path = find_config_file(source_dir, config_file);
 
     let build_info = if all {
         Some(BuildInfo {
@@ -180,8 +197,15 @@ fn gather_info(source_dir: &Path, config: &Config, all: bool) -> InfoData {
     }
 }
 
-/// Find config file path
-fn find_config_file(source_dir: &Path) -> Option<PathBuf> {
+/// Find the effective config file path
+///
+/// An explicit `--config` / `GUISU_CONFIG` file wins over the source-dir
+/// default.
+fn find_config_file(source_dir: &Path, config_file: Option<&Path>) -> Option<PathBuf> {
+    if let Some(path) = config_file {
+        return Some(path.to_path_buf());
+    }
+
     let config_path = source_dir.join(".guisu.toml");
     let template_path = source_dir.join(".guisu.toml.j2");
 
@@ -322,12 +346,7 @@ fn get_os_name() -> String {
 
 /// Get age encryption information
 fn get_age_info(config: &Config, all: bool) -> AgeInfo {
-    let identity_paths: Vec<&PathBuf> = config
-        .age
-        .identity
-        .iter()
-        .chain(config.age.identities.iter().flatten())
-        .collect();
+    let identity_paths = config.age_identity_paths();
 
     if identity_paths.is_empty() {
         return AgeInfo {
@@ -578,12 +597,19 @@ fn print_row(label: &str, value: &str, ok: bool, note: Option<&str>) {
 }
 
 /// Validate configuration file
-fn validate_configuration(source_dir: &Path) -> Result<()> {
+fn validate_configuration(source_dir: &Path, config_file: Option<&Path>) -> Result<()> {
+    if let Some(path) = config_file {
+        // An explicit path is validated by loading it; a missing file errors there.
+        return crate::load_config_with_template_support(Some(path), source_dir, None)
+            .map(|_| ())
+            .map_err(|e| anyhow::anyhow!("Configuration validation failed: {e}"));
+    }
+
     // Check if .guisu.toml or .guisu.toml.j2 exists
-    let config_file = source_dir.join(".guisu.toml");
+    let config_path = source_dir.join(".guisu.toml");
     let config_template = source_dir.join(".guisu.toml.j2");
 
-    if !config_template.exists() && !config_file.exists() {
+    if !config_template.exists() && !config_path.exists() {
         anyhow::bail!(
             "Configuration file not found.\n\
              Expected: .guisu.toml or .guisu.toml.j2 in {}",
@@ -960,12 +986,17 @@ mod tests {
     }
 
     #[test]
-    fn test_get_age_info_without_configured_identity() {
-        let config = Config::default();
+    fn test_get_age_info_with_configured_identity() {
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        let identity_path = temp_dir.path().join("key.txt");
+        std::fs::write(&identity_path, "").unwrap();
+
+        let mut config = Config::default();
+        config.age.identity = Some(identity_path.clone());
 
         let age = get_age_info(&config, false);
 
-        assert_eq!(age.identities.len(), 0);
-        assert!(!age.all_files_exist);
+        assert_eq!(age.identities, vec![identity_path.display().to_string()]);
+        assert!(age.all_files_exist);
     }
 }

@@ -37,8 +37,8 @@ Secret provider abstraction over password-manager CLIs.
 ```rust
 pub trait SecretProvider: Send + Sync {
     fn name(&self) -> &'static str;
+    fn execute(&self, cmd: VaultCommand<'_>) -> Result<serde_json::Value>;
     fn is_available(&self) -> bool;
-    fn execute(&self, args: &[&str]) -> Result<serde_json::Value>;
     fn help(&self) -> &'static str;
 }
 ```
@@ -99,7 +99,7 @@ The three-state model and the apply loop. The largest crate by line count.
 
 | Module | What it contains |
 | --- | --- |
-| `state.rs` | `SourceState`, `TargetState`, `DestinationState`, `PersistentState` trait + `RedbPersistentState`, `EntryState`, `HookState`. |
+| `state/` | `mod.rs`: `SourceState`, `TargetState`, `DestinationState`, `PersistentState` trait, `EntryState`, `HookState`. `persistence.rs`: `RedbPersistentState` and the redb implementation. |
 | `entry.rs` | `SourceEntry`, `TargetEntry`, `DestEntry`, `EntryKind`. |
 | `attr.rs` | `FileAttributes` (plain struct: `is_template`, `is_encrypted`, `mode`). |
 | `content.rs` | The raw byte pipeline. |

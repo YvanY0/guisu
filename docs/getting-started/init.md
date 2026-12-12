@@ -1,6 +1,6 @@
 # Getting Started — `init`
 
-`guisu init` is the entry point: it obtains a source repository (by cloning from GitHub or by initialising one locally) and, by default, runs an apply to materialise your dotfiles.
+`guisu init` is the entry point: it obtains a source repository (by cloning from GitHub or by initialising one locally).
 
 ## Clone an existing GitHub repository
 
@@ -53,7 +53,7 @@ echo 'export GUISU_SOURCE_DIR=~/dotfiles' >> ~/.zshrc
 
 ## What `init` does not do
 
-`init` does not commit any uncommitted changes. After cloning, the source repo is exactly as the remote left it; if you later `guisu add` a file, that change is staged in git but not committed.
+`init` does not commit any uncommitted changes. After cloning, the source repo is exactly as the remote left it; if you later `guisu add` a file, the new file is written to the source repo but not committed.
 
 ## Next step
 

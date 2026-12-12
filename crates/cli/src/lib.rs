@@ -208,7 +208,7 @@ pub enum AgeCommands {
         /// Can be specified multiple times to encrypt for multiple recipients.
         ///
         /// Example:
-        ///   --recipient age1pq...
+        ///   --recipients age1pq...
         #[arg(short, long)]
         recipients: Vec<String>,
     },
@@ -300,10 +300,20 @@ pub enum HooksCommands {
 /// Main entry point for the CLI logic
 ///
 /// Load base config to determine source directory
-fn load_base_config() -> guisu_config::Config {
-    if let Some(source_dir) = guisu_config::default_source_dir()
-        && source_dir.exists()
-        && let Ok(config) = load_config_with_template_support(None, &source_dir, None)
+///
+/// When `--config` is given, that file supplies `srcDir`/`dstDir`. Otherwise
+/// the config in the default source directory is used. Platform variables and
+/// ignores always come from the source directory, so the CLI's `--source` (or
+/// the default source directory) is used as the provisional source here.
+fn load_base_config(config_path: Option<&Path>, source_dir: Option<&Path>) -> guisu_config::Config {
+    let provisional_source = source_dir
+        .map(Path::to_path_buf)
+        .or_else(guisu_config::dirs::default_source_dir);
+
+    if let Some(provisional_source) = provisional_source
+        && (config_path.is_some() || provisional_source.exists())
+        && let Ok(config) =
+            load_config_with_template_support(config_path, &provisional_source, None)
     {
         config
     } else {
@@ -380,6 +390,7 @@ fn handle_init_command(
 
         // Create RuntimeContext and execute
         let mut context = RuntimeContext::new(config, &source_path, dest_dir)?;
+        context.set_config_file(config_path.map(std::path::Path::to_path_buf));
         apply_cmd.execute(&mut context)?;
     }
     Ok(())
@@ -594,7 +605,7 @@ pub fn run(cli: Cli) -> Result<()> {
     let custom_source = cli.source.clone();
 
     // Load base config and determine directories
-    let base_config = load_base_config();
+    let base_config = load_base_config(cli.config.as_deref(), cli.source.as_deref());
     let (source_dir, dest_dir) = determine_directories(&cli, &base_config)?;
 
     // Handle init command separately (doesn't need config before directory creation)
@@ -642,6 +653,7 @@ pub fn run(cli: Cli) -> Result<()> {
         paths,
         Box::new(database),
     );
+    context.set_config_file(cli.config.clone());
 
     // Execute the command
     execute_command(cli.command, &mut context)
@@ -780,19 +792,35 @@ pub(crate) fn resolve_absolute_path(path: &std::path::Path) -> Result<guisu_core
 ///
 /// # Arguments
 ///
-/// * `_config_path` - Optional path to config file (currently unused)
-/// * `source_dir` - The source directory containing .guisu.toml or .guisu.toml.j2
+/// * `config_path` - Optional config file override (`--config` / `GUISU_CONFIG`)
+/// * `source_dir` - The source directory, used for platform variables and ignores
 /// * `database` - Optional database for caching rendered config
 ///
 /// # Returns
 ///
 /// A loaded and configured Config instance with all variables merged.
 pub(crate) fn load_config_with_template_support(
-    _config_path: Option<&std::path::Path>,
+    config_path: Option<&std::path::Path>,
     source_dir: &std::path::Path,
     database: Option<&mut dyn guisu_engine::state::PersistentState>,
 ) -> Result<guisu_config::Config> {
-    use std::fs;
+    // An explicit --config path always wins over the source-dir default.
+    if let Some(path) = config_path {
+        if !path.exists() {
+            return Err(anyhow::anyhow!(
+                "Configuration file not found: {}\n\
+                 Check the path passed with --config or GUISU_CONFIG.",
+                path.display()
+            ));
+        }
+
+        if is_config_template(path) {
+            return load_rendered_config(path, source_dir, database);
+        }
+
+        return guisu_config::Config::load_with_variables(Some(path), source_dir)
+            .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"));
+    }
 
     let toml_path = source_dir.join(".guisu.toml");
     let template_path = source_dir.join(".guisu.toml.j2");
@@ -805,54 +833,7 @@ pub(crate) fn load_config_with_template_support(
 
     // If .guisu.toml.j2 exists, render it (with optional database caching)
     if template_path.exists() {
-        let template_content = fs::read_to_string(&template_path)?;
-
-        // Try to use cached config if database is available
-        let rendered_toml = if let Some(db) = database {
-            match guisu_engine::get_config_metadata(db) {
-                Ok(Some(metadata)) if metadata.template_matches(&template_content) => {
-                    // Cache hit - use cached rendered config
-                    metadata.rendered_config
-                }
-                _ => {
-                    // Cache miss or invalid - render and cache
-                    let rendered = render_config_template(source_dir, &template_content)?;
-                    // Save to cache (ignore errors - caching is optional)
-                    let _ =
-                        guisu_engine::save_config_metadata(db, &template_content, rendered.clone());
-                    rendered
-                }
-            }
-        } else {
-            // No database - render without caching
-            render_config_template(source_dir, &template_content)?
-        };
-
-        // Parse the rendered TOML
-        let mut config = guisu_config::Config::from_toml_str(&rendered_toml, source_dir)
-            .map_err(|e| anyhow::anyhow!("Failed to parse rendered config: {e}"))?;
-
-        // Load and merge platform-specific variables and ignores (same as load_with_variables)
-        let platform = guisu_core::platform::CURRENT_PLATFORM.os;
-        let guisu_dir = source_dir.join(".guisu");
-        if guisu_dir.exists() {
-            // Load variables from .guisu/variables directory
-            if let Ok(loaded_vars) = guisu_config::variables::load_variables(&guisu_dir, platform) {
-                for (key, value) in loaded_vars {
-                    config.variables.insert(key, value);
-                }
-            }
-
-            // Load ignore patterns from .guisu/ignores.toml
-            if let Ok(ignores_config) = guisu_config::IgnoresConfig::load(source_dir) {
-                config.ignore.global.extend(ignores_config.global);
-                config.ignore.darwin.extend(ignores_config.darwin);
-                config.ignore.linux.extend(ignores_config.linux);
-                config.ignore.windows.extend(ignores_config.windows);
-            }
-        }
-
-        return Ok(config);
+        return load_rendered_config(&template_path, source_dir, database);
     }
 
     // Neither file exists, return error
@@ -869,6 +850,52 @@ pub(crate) fn load_config_with_template_support(
          EOF",
         source_dir.display()
     ))
+}
+
+/// Whether a config path is a Jinja template that must be rendered first
+fn is_config_template(path: &std::path::Path) -> bool {
+    path.extension().and_then(std::ffi::OsStr::to_str) == Some("j2")
+}
+
+/// Render and parse a config template, using `database` as a render cache
+fn load_rendered_config(
+    template_path: &std::path::Path,
+    source_dir: &std::path::Path,
+    database: Option<&mut dyn guisu_engine::state::PersistentState>,
+) -> Result<guisu_config::Config> {
+    use std::fs;
+
+    let template_content = fs::read_to_string(template_path).with_context(|| {
+        format!(
+            "Failed to read config template: {}",
+            template_path.display()
+        )
+    })?;
+
+    // Try to use cached config if database is available
+    let rendered_toml = if let Some(db) = database {
+        match guisu_engine::get_config_metadata(db) {
+            Ok(Some(metadata)) if metadata.template_matches(&template_content) => {
+                // Cache hit - use cached rendered config
+                metadata.rendered_config
+            }
+            _ => {
+                // Cache miss or invalid - render and cache
+                let rendered = render_config_template(source_dir, &template_content)?;
+                // Save to cache (ignore errors - caching is optional)
+                let _ = guisu_engine::save_config_metadata(db, &template_content, rendered.clone());
+                rendered
+            }
+        }
+    } else {
+        // No database - render without caching
+        render_config_template(source_dir, &template_content)?
+    };
+
+    // Parse the rendered TOML and merge platform variables and ignores from
+    // the source directory.
+    guisu_config::Config::from_toml_str_with_variables(&rendered_toml, source_dir)
+        .map_err(|e| anyhow::anyhow!("Failed to parse rendered config: {e}"))
 }
 
 /// Render config template with minimal context (system variables only)
@@ -944,8 +971,54 @@ pub(crate) fn create_template_engine(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+
     use crate::cmd::apply::ApplyCommand;
+    use crate::load_config_with_template_support;
     use std::path::PathBuf;
+
+    #[test]
+    fn test_explicit_config_path_is_honoured() {
+        let source_dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            source_dir.path().join(".guisu.toml"),
+            "[general]\ncolor = true\n",
+        )
+        .unwrap();
+
+        let other_dir = tempfile::TempDir::new().unwrap();
+        let config_path = other_dir.path().join("custom.toml");
+        std::fs::write(&config_path, "[general]\ncolor = false\n").unwrap();
+
+        let config =
+            load_config_with_template_support(Some(&config_path), source_dir.path(), None).unwrap();
+
+        assert!(!config.general.color);
+    }
+
+    #[test]
+    fn test_explicit_config_template_is_rendered() {
+        let source_dir = tempfile::TempDir::new().unwrap();
+        let config_path = source_dir.path().join("custom.toml.j2");
+        std::fs::write(&config_path, "[general]\neditor = \"{{ system.os }}\"\n").unwrap();
+
+        let config =
+            load_config_with_template_support(Some(&config_path), source_dir.path(), None).unwrap();
+
+        assert!(config.general.editor.is_some());
+    }
+
+    #[test]
+    fn test_missing_explicit_config_path_errors_with_path() {
+        let source_dir = tempfile::TempDir::new().unwrap();
+        let missing = source_dir.path().join("missing.toml");
+
+        let err = load_config_with_template_support(Some(&missing), source_dir.path(), None)
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("missing.toml"));
+    }
 
     #[test]
     fn test_should_run_hooks_logic() {

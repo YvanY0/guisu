@@ -1,18 +1,18 @@
 # Getting Started — `add`
 
-`guisu add` copies a file or directory from your destination into the source repository. It strips the `$HOME` prefix and preserves the rest of the path verbatim.
+`guisu add` copies a file or directory from your destination into the source repository under `<source>/home/` (the `[general] rootEntry`). It strips the `$HOME` prefix and preserves the rest of the path below that root. Set `rootEntry = ""` for a chezmoi-style layout (see [Guisu overview](../index.md)).
 
 ## Basic usage
 
 ```bash
-guisu add ~/.bashrc                       # copy ~/.bashrc → source as .bashrc
+guisu add ~/.bashrc                       # copy ~/.bashrc → source/home/.bashrc
 guisu add ~/.config/nvim                 # copy a directory recursively
 guisu add --encrypt ~/.ssh/id_rsa         # add as age-encrypted .age file
 guisu add --template ~/.gitconfig         # add as a template (.j2)
 guisu add ~/.config/nvim/init.vim         # add a single file inside a directory
 ```
 
-`add` runs `git add` on the resulting source path by default.
+`add` writes the file into the source repo but does not stage or commit it. Staging is your job.
 
 ## Re-adding an existing source file
 
@@ -41,12 +41,14 @@ guisu add --force ~/.bashrc
 
 ## Transformations you can expect
 
+Paths below are relative to the source root (`rootEntry`, default `home`).
+
 | Input | Source file | On apply |
 | --- | --- | --- |
-| `~/.bashrc` | `.bashrc` | `~/.bashrc` (verbatim) |
-| `~/.ssh/config` | `.ssh/config` | `~/.ssh/config` (verbatim) |
-| `~/.ssh/id_rsa` + `--encrypt` | `.ssh/id_rsa.age` | `~/.ssh/id_rsa` (decrypted, mode `0600`) |
-| `~/.config/nvim/init.vim` + `--template` | `.config/nvim/init.vim.j2` | `~/.config/nvim/init.vim` (rendered) |
+| `~/.bashrc` | `home/.bashrc` | `~/.bashrc` (verbatim) |
+| `~/.ssh/config` | `home/.ssh/config` | `~/.ssh/config` (verbatim) |
+| `~/.ssh/id_rsa` + `--encrypt` | `home/.ssh/id_rsa.age` | `~/.ssh/id_rsa` (decrypted, mode `0600`) |
+| `~/.config/nvim/init.vim` + `--template` | `home/.config/nvim/init.vim.j2` | `~/.config/nvim/init.vim` (rendered) |
 
 ## Next step
 

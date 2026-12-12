@@ -2,6 +2,8 @@
 
 Guisu reads `.guisu.toml` from the source directory. The file can itself be a template (`.guisu.toml.j2`), which lets you vary config per machine without committing per-machine files.
 
+To read a config file from somewhere else, pass `--config FILE` or set `GUISU_CONFIG`. The path must exist (a missing file is an error), and a `.j2` file is rendered as a template like the default one.
+
 > [!NOTE]
 > **Keys are camelCase**
 > All config keys use camelCase (`srcDir`, `failOnDecryptError`, …). Snake_case keys are rejected. See [Reference — Configuration](../reference/configuration.md) for the full schema.
@@ -15,7 +17,7 @@ progress = true
 editor = "nvim"
 
 [age]
-identity = "~/.local/share/guisu/key.txt"
+identity = "~/.config/guisu/key.txt"
 derive = true
 
 [bitwarden]
@@ -30,6 +32,8 @@ global = [".git", ".DS_Store"]
 darwin = ["Thumbs.db"]
 linux = ["*~"]
 ```
+
+`[age] identity` overrides the default identity path, `~/.config/guisu/key.txt`. A missing identity file is an error.
 
 ## Sections
 

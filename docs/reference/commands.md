@@ -148,10 +148,11 @@ Print the resolved source directory, working tree, destination directory, and ve
 
 > [!NOTE]
 > **How the age identity is reported**
-> The `Age` section lists the identities of the resolved configuration. When no
-> `[age] identity` is configured, it prints `not configured` — no built-in
-> default path is shown. `some files not found` means a *configured* identity
-> file is actually missing from disk.
+> The `Age` section lists the identity files in effect: the ones you configured
+> (`[age] identity` / `[age] identities`), or the default
+> `~/.config/guisu/key.txt` when you configured none. `not configured` means no
+> identity path could be determined at all. `some files not found` means a
+> listed identity file is actually missing from disk.
 
 
 
@@ -169,7 +170,7 @@ Print every variable available in the current template context: system, guisu, u
 guisu completion <SHELL>
 ```
 
-Print a shell completion script for `zsh`, `bash`, or `fish`. Load it with `eval "$(guisu completion zsh)"` (see [Installation](../installation.md#shell-completion)).
+Print a shell completion script for `bash`, `elvish`, `fish`, `powershell`, or `zsh`. Load it with `eval "$(guisu completion zsh)"` (see [Installation](../installation.md#shell-completion)).
 
 ### `guisu verify`
 
@@ -179,7 +180,7 @@ guisu verify [PATHS]... [FLAGS]
 
 Verify that the destination filesystem matches the source. Exits
 non-zero when any drift is detected; silent on both success and
-failure. Designed for CI: `guisu verify && echo "no drift"`.
+drift. Designed for CI: `guisu verify && echo "no drift"`.
 
 Walks the source tree, renders the target state (template expansion,
 age decryption), then compares each entry against the destination.
@@ -209,8 +210,7 @@ errors out.
 | Code | Meaning |
 | --- | --- |
 | 0 | All selected entries match between source and destination. |
-| 1 | At least one entry drifted. |
-| 2 | Internal error (e.g. decrypt failure, I/O error). |
+| 1 | Drift detected, or an error occurred. |
 
 **Example**
 
@@ -251,14 +251,14 @@ pull-then-forget workflows.
 
 | Subcommand | Purpose |
 | --- | --- |
-| `guisu age generate [-o FILE]` | Create a new post-quantum age identity (default: the identity configured in `.guisu.toml`, else `~/.local/share/guisu/key.txt`). Existing keys are never overwritten. |
+| `guisu age generate [-o FILE]` | Create a new post-quantum age identity (default: the identity configured in `.guisu.toml`, else `~/.config/guisu/key.txt`). Existing keys are never overwritten. |
 | `guisu age show` | Print the public key for the current identity. |
 | `guisu age encrypt [VALUE]` | Encrypt a value to the inline `age:base64,...` format. |
 | `guisu age decrypt VALUE` | Decrypt an inline-encrypted value. |
 | `guisu age migrate --to NEW` | Re-encrypt `.age` files and inline values from configured post-quantum identities to a new post-quantum identity. |
 
 `guisu age encrypt` always outputs the compact inline format. With no
-`VALUE`, or with `--interactive`/`-i`, it reads from stdin. `--recipient`/`-r`
+`VALUE`, or with `--interactive`/`-i`, it reads from stdin. `--recipients`/`-r`
 (multi) overrides the recipients derived from configured identities.
 `guisu age migrate` requires one or more `--to` identity files and uses the
 identities from `.guisu.toml` to decrypt. It also accepts `--dry-run`/`-n` and
@@ -297,6 +297,6 @@ Most top-level commands accept:
 | --- | --- |
 | `--source DIR` | Override the source directory. Also reads `GUISU_SOURCE_DIR`. |
 | `--dest DIR` | Override the destination directory. Also reads `GUISU_DEST_DIR`. |
-| `--config FILE` | Override the config file path. Also reads `GUISU_CONFIG`. |
+| `--config FILE` | Read the config from `FILE` instead of `<source>/.guisu.toml`. A missing path is an error; a `.j2` file is rendered first. Also reads `GUISU_CONFIG`. |
 | `--log-file FILE` | Mirror logs to this file. Also reads `GUISU_LOG_FILE`. |
 | `--verbose`, `-v` | Show debug-level logs. |

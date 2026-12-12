@@ -69,7 +69,7 @@ pub fn encrypt(value: &str, identities: &Arc<Vec<Identity>>) -> Result<String, m
             2. Or configure an existing identity in .guisu.toml:\n\
             \n\
             [age]\n\
-            identity = \"~/.local/share/guisu/key.txt\"  # Use post-quantum age key",
+            identity = \"~/.config/guisu/key.txt\"  # Use post-quantum age key",
         ));
     }
 
