@@ -6,7 +6,7 @@
 use guisu_vault::{CachedSecretProvider, bws::BwsCli};
 use guisu_vault::{SecretProvider, VaultCommand};
 use indexmap::IndexMap;
-use minijinja::Value;
+use minijinja::value::{Serde, Value};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value as JsonValue;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -195,7 +195,7 @@ pub fn bitwarden(args: &[Value], provider_spec: &str) -> Result<Value, minijinja
     let result = cache
         .get_or_fetch(VaultCommand::GetItem { name: item_id })
         .map_err(convert_error)?;
-    Ok(Value::from_serialize(&result))
+    Ok(Value::from(Serde(&result)))
 }
 
 /// Get an attachment from a Bitwarden item
@@ -342,7 +342,7 @@ pub fn bitwarden_fields(args: &[Value], provider_spec: &str) -> Result<Value, mi
     let item_value = cache
         .get_or_fetch(VaultCommand::GetItem { name: item_id })
         .map_err(convert_error)?;
-    let item = Value::from_serialize(&item_value);
+    let item = Value::from(Serde(&item_value));
 
     // Extract the specific field
     get_single_field(&item, field_name)
@@ -471,5 +471,5 @@ pub fn bitwarden_secrets(args: &[Value]) -> Result<Value, minijinja::Error> {
         .execute_cached(VaultCommand::GetItem { name: secret_id })
         .map_err(convert_error)?;
 
-    Ok(Value::from_serialize(&result))
+    Ok(Value::from(Serde(&result)))
 }
