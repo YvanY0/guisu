@@ -11,7 +11,7 @@ The arrows below are read as "depends on". The table lists every cross-crate dep
 | **`core`** (Layer 0) | — | | | | | | |
 | **`crypto`** (Layer 1) | ✓ | — | | | | | |
 | **`vault`** (Layer 1) | ✓ | | — | | | | |
-| **`template`** (Layer 2) | ✓ | ✓ | ✓ | — | | | |
+| **`template`** (Layer 2) | ✓ | ✓ | ✓ | — | ✓ | | |
 | **`config`** (Layer 2) | ✓ | ✓ | | | — | | |
 | **`engine`** (Layer 3) | ✓ | ✓ | ✓ | ✓ | ✓ | — | |
 | **`cli`** (Layer 4) | ✓ | ✓ | | ✓ | ✓ | ✓ | — |
@@ -20,7 +20,7 @@ Read row-by-row:
 
 - `core` has no first-party dependencies (only `std`, plus `git2`/`serde`/`serde_json`/`thiserror` for `Error` enum variants).
 - `crypto` and `vault` depend only on `core`.
-- `template` depends on `core`, `crypto`, `vault` (so it can call encryption and vault lookups during rendering).
+- `template` depends on `core`, `crypto`, `vault`, and `config` (so it can call encryption and vault lookups during rendering and use config types in its template context).
 - `config` depends on `core` and `crypto` only. It does **not** depend on `template` — when it finds a `.guisu.toml.j2`, it emits a helpful error and lets the CLI layer do the rendering (see `Config::load_from_source` in `crates/config/src/config.rs`). The CLI renders the template, caches the result keyed by template hash in the state DB, then feeds the rendered TOML back to `Config::from_toml_str`.
 - `config` also owns `Env` (see [`crates/config/src/env.rs`](../../crates/config/src/env.rs)) — every crate reads process environment through it; raw `std::env::var*` is banned by `disallowed-methods` in `.clippy.toml`.
 - `engine` depends on all of `core`, `crypto`, `vault`, `template`, `config` (it orchestrates the apply pipeline).
@@ -44,7 +44,7 @@ Read row-by-row:
 
 | File | What it contains |
 | --- | --- |
-| `state.rs` | `SourceState`, `TargetState`, `DestinationState`, `PersistentState` trait, redb-backed implementation. |
+| `state/` | `mod.rs`: `SourceState`, `TargetState`, `DestinationState`, and the `PersistentState` trait. `persistence.rs`: the redb-backed implementation. |
 | `entry.rs` | `SourceEntry`, `TargetEntry`, `DestEntry`, `EntryKind` enums. |
 | `attr.rs` | `FileAttributes` (plain struct: `is_template`, `is_encrypted`, `mode`). |
 | `content.rs` | The raw byte pipeline: read, decrypt, render. |

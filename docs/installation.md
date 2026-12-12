@@ -3,9 +3,9 @@
 ## Nix (without flakes)
 
 The `guisu` package builds from GitHub's `main` branch using `Cargo.lock`.
-No flakes or local checkout are needed. Use Nixpkgs with Rust 1.96 or newer
-(for example, `nixos-unstable`). The examples work once the package definition
-lands on `main`.
+No flakes or local checkout are needed. Use a Rust toolchain new enough for
+edition 2024 (`nixos-unstable` works). The examples work once the package
+definition lands on `main`.
 
 ### NixOS system-wide
 
