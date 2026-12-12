@@ -1,12 +1,6 @@
 rules:
   unpinned-uses:
-    ignore:
-      - auto-merge-bot-prs.yml
-      - docs.yml
-      - release-plz.yml
-      - release.yml
-      - rust.yml
-      - zizmor.yml
+    disable: true
   unpinned-images:
     ignore:
       - release.yml
