@@ -297,6 +297,6 @@ Most top-level commands accept:
 | --- | --- |
 | `--source DIR` | Override the source directory. Also reads `GUISU_SOURCE_DIR`. |
 | `--dest DIR` | Override the destination directory. Also reads `GUISU_DEST_DIR`. |
-| `--config FILE` | Override the config file path. Also reads `GUISU_CONFIG`. |
+| `--config FILE` | Read the config from `FILE` instead of `<source>/.guisu.toml`. A missing path is an error; a `.j2` file is rendered first. Also reads `GUISU_CONFIG`. |
 | `--log-file FILE` | Mirror logs to this file. Also reads `GUISU_LOG_FILE`. |
 | `--verbose`, `-v` | Show debug-level logs. |

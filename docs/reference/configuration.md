@@ -87,6 +87,8 @@ Precedence, highest first:
 4. Per-platform variables from `.guisu/variables/` and ignores from `.guisu/ignores.toml`.
 5. Defaults (compiled in).
 
+By default the config file is `<source>/.guisu.toml` (or `.guisu.toml.j2`), inside the source repository on purpose; `--config` / `GUISU_CONFIG` can point at a file elsewhere.
+
 Run `guisu info --all` to see the merged result.
 
 ## See also

@@ -68,6 +68,8 @@ pub struct RuntimeContext {
     pub config: Arc<Config>,
     /// Resolved and canonicalized paths
     pub paths: ResolvedPaths,
+    /// Config file selected with `--config` / `GUISU_CONFIG`, if any
+    config_file: Option<PathBuf>,
     database: Box<dyn guisu_engine::state::PersistentState>,
     identities_cache: std::sync::OnceLock<Arc<[guisu_crypto::Identity]>>,
     guisu_dir_cache: std::sync::OnceLock<PathBuf>,
@@ -90,6 +92,7 @@ impl RuntimeContext {
         Ok(Self {
             config: Arc::new(config),
             paths,
+            config_file: None,
             database: Box::new(database),
             identities_cache: std::sync::OnceLock::new(),
             guisu_dir_cache: std::sync::OnceLock::new(),
@@ -112,6 +115,7 @@ impl RuntimeContext {
         Self {
             config,
             paths,
+            config_file: None,
             database: Box::new(database),
             identities_cache: std::sync::OnceLock::new(),
             guisu_dir_cache: std::sync::OnceLock::new(),
@@ -129,11 +133,23 @@ impl RuntimeContext {
         Self {
             config,
             paths,
+            config_file: None,
             database,
             identities_cache: std::sync::OnceLock::new(),
             guisu_dir_cache: std::sync::OnceLock::new(),
             templates_dir_cache: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Set the config file selected with `--config` / `GUISU_CONFIG`
+    pub fn set_config_file(&mut self, path: Option<PathBuf>) {
+        self.config_file = path;
+    }
+
+    /// Get the config file selected with `--config` / `GUISU_CONFIG`
+    #[must_use]
+    pub fn config_file(&self) -> Option<&Path> {
+        self.config_file.as_deref()
     }
 
     /// Get the source directory (original input, may contain .guisu)
@@ -252,6 +268,7 @@ impl RuntimeContext {
         Ok(Self {
             config: Arc::new(config),
             paths,
+            config_file: None,
             database: Box::new(database),
             identities_cache: std::sync::OnceLock::new(),
             guisu_dir_cache: std::sync::OnceLock::new(),
