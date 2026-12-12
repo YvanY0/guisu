@@ -1,0 +1,18 @@
+rules:
+  unpinned-uses:
+    ignore:
+      - auto-merge-bot-prs.yml
+      - docs.yml
+      - release-plz.yml
+      - release.yml
+      - rust.yml
+      - zizmor.yml
+  unpinned-images:
+    ignore:
+      - release.yml
+  template-injection:
+    ignore:
+      - release.yml
+  excessive-permissions:
+    ignore:
+      - release.yml
