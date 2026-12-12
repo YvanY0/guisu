@@ -1,10 +1,10 @@
 # Vault (Secret Providers)
 
-Guisu can pull secrets from a password manager CLI and expose them in templates. The built-in integrations are Bitwarden (`bw`), the unofficial Rust Bitwarden CLI (`rbw`), and Bitwarden Secrets (`bws`).
+Guisu can pull secrets from a password manager CLI and expose them in templates. Bitwarden vault items use the `bw` CLI or the unofficial Rust `rbw` CLI. Bitwarden Secrets Manager organization secrets use `bws` through the separate `bitwardenSecrets()` template function.
 
 > [!WARNING]
 > **Authentication is your responsibility**
-> Guisu does not log you in to the password manager. You must run `bw login`, `rbw login`, or `bws login` (or set the appropriate env var) once per session before `guisu apply`. If the vault CLI is unauthenticated, the call will fail with a non-zero exit code.
+> Guisu does not log you in to the password manager. You must run `bw login` or `rbw login`, or set `BWS_ACCESS_TOKEN` for `bws`, once per session before `guisu apply`. If the vault CLI is unauthenticated, the call will fail with a non-zero exit code.
 
 
 
@@ -12,19 +12,20 @@ Guisu can pull secrets from a password manager CLI and expose them in templates.
 
 ```toml
 [bitwarden]
-provider = "bw"   # or "rbw", "bws"
+provider = "bw"   # or "rbw"
 ```
 
-The default provider is `"bw"`. The provider binary must be on `$PATH` and authenticated. All three providers compile into the default CLI build (`bw` and `bws` are default cargo features; `rbw` lives in the `bw` module). A non-default build that disables these features will not register the corresponding template functions.
+The default provider is `"bw"`. Set it to `"rbw"`, or to a path to either binary. The provider binary must be on `$PATH` and authenticated. `bws` is not a `[bitwarden] provider` value; use `bitwardenSecrets()` for Bitwarden Secrets Manager. All integrations compile into the default CLI build (`bw` and `bws` are default cargo features; `rbw` lives in the `bw` module). A non-default build that disables these features will not register the corresponding template functions.
 
 ## Use in a template
 
 ```jinja
 export GITHUB_TOKEN="{{ bitwarden('GitHub').login.password }}"
 export API_KEY="{{ bitwardenFields('GitHub', 'APIKey') }}"
+export ORG_SECRET="{{ bitwardenSecrets('secret-id') }}"
 ```
 
-The first call returns the full item as a structured object; the second returns a specific custom field. Both are JSON-typed — Jinja2's dot syntax and `[]` indexing both work.
+The first call returns the full item as a structured object; the second returns a specific custom field; the third reads a Bitwarden Secrets Manager secret. All are JSON-typed — Jinja2's dot syntax and `[]` indexing both work.
 
 ## Caching
 
@@ -43,13 +44,13 @@ New providers implement the `SecretProvider` trait in `guisu-vault` (see [crates
 ```rust
 pub trait SecretProvider: Send + Sync {
     fn name(&self) -> &'static str;
+    fn execute(&self, cmd: VaultCommand<'_>) -> Result<serde_json::Value>;
     fn is_available(&self) -> bool;
-    fn execute(&self, args: &[&str]) -> Result<serde_json::Value>;
     fn help(&self) -> &'static str;
 }
 ```
 
-`name()` and `help()` return `&'static str` — provider names are static strings. The CLI for the provider must return JSON; Guisu parses it as `serde_json::Value` and makes it available to the template.
+`name()` and `help()` return `&'static str` — provider names are static strings. Callers pass a high-level `VaultCommand`; each provider translates it into its own CLI arguments. The CLI for the provider must return JSON; Guisu parses it as `serde_json::Value` and makes it available to the template.
 
 ## See also
 

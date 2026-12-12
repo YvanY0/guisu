@@ -33,7 +33,7 @@ Steps 5 and 6 use rayon for parallel processing. Steps 8 and 9 are sequential so
 2. Determine the source directory (default `~/.local/share/guisu`).
 3. If the source directory already exists, error out.
 4. Clone the repository (in-process via the `git2` crate).
-5. Run `guisu apply` in interactive mode so the user can review the changes before they land.
+5. With `--apply`, run `guisu apply` over all entries (non-interactive).
 
 ## `guisu add`
 
@@ -41,7 +41,6 @@ Steps 5 and 6 use rayon for parallel processing. Steps 8 and 9 are sequential so
 2. Compute the target path: strip the `$HOME` prefix.
 3. If `--encrypt` was passed, encrypt the content and append `.age` as the suffix. `--template` instead appends `.j2`. Otherwise the file is used as-is.
 4. Copy the (possibly transformed) file to the source directory, preserving metadata.
-5. Run `git add` on the resulting source path.
 
 ## `guisu update`
 
