@@ -292,7 +292,7 @@ where
                         should_skip: true,
                         reason: "content unchanged in this session (mode=onchange)",
                         cached_hash: Some(current_hash),
-                        rendered_content: Some(content_to_hash.clone()),
+                        rendered_content: Some(content_to_hash),
                     };
                 }
 
@@ -304,7 +304,7 @@ where
                             should_skip: true,
                             reason: "content unchanged (mode=onchange)",
                             cached_hash: Some(current_hash),
-                            rendered_content: Some(content_to_hash.clone()),
+                            rendered_content: Some(content_to_hash),
                         };
                     }
                 }

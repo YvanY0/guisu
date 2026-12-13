@@ -389,7 +389,7 @@ fn add_regular_file(
     let final_content = if params.encrypt {
         encrypt_content(&processed_content, params.config)?
     } else {
-        processed_content.clone()
+        processed_content
     };
 
     // Write the (possibly encrypted) content
@@ -1611,7 +1611,7 @@ mod tests {
         .expect("Failed to create test RuntimeContext");
 
         let cmd = AddCommand {
-            files: vec![link.clone()],
+            files: vec![link],
             template: false,
             autotemplate: false,
             encrypt: false,

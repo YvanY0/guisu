@@ -118,7 +118,7 @@ fn matches_dest_content_agrees_with_matches_dest() {
 
     let content = b"on disk".to_vec();
     let entry = TargetEntry::File {
-        path: rel.clone(),
+        path: rel,
         content_hash: hash_content(&content),
         content: content.clone(),
         mode: None,

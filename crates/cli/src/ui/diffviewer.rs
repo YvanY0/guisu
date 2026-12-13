@@ -135,7 +135,9 @@ impl DiffViewer {
     fn calculate_split_dimensions() -> (usize, usize) {
         let term_width =
             terminal_size::terminal_size().map_or(120, |(terminal_size::Width(w), _)| w as usize);
-        let column_width = (term_width - 4) / 2; // 4 for divider and padding
+        // 4 for divider and padding. A terminal narrower than that would
+        // underflow, so the subtraction saturates.
+        let column_width = term_width.saturating_sub(4) / 2;
         (term_width, column_width)
     }
 

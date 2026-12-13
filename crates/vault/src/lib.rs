@@ -283,7 +283,7 @@ mod tests {
     #[test]
     fn test_cached_provider_different_args_different_cache() {
         let response = serde_json::json!({"key": "value"});
-        let provider = MockProvider::new("test", response.clone());
+        let provider = MockProvider::new("test", response);
         let mut cached = CachedSecretProvider::new(provider);
 
         // First call

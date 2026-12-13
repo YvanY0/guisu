@@ -332,7 +332,7 @@ mod tests {
         let decrypted = b"{{ variable }}".to_vec();
         let rendered = "rendered value".to_owned();
 
-        let decryptor = MockDecryptor::success(decrypted.clone());
+        let decryptor = MockDecryptor::success(decrypted);
         let mock_renderer = MockRenderer::success(rendered.clone());
 
         let processor = ContentProcessor::new(decryptor, mock_renderer);

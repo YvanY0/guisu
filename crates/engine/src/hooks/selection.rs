@@ -480,7 +480,7 @@ mod tests {
         // metadata drift
         previous.order = 40;
         let mut collections = crate::hooks::config::HookCollections::default();
-        collections.pre.push(previous.clone());
+        collections.pre.push(previous);
         state.last_collections = Some(collections);
         assert_eq!(
             classify(&current, &state, &bodies(&[]), &bodies(&[])),
@@ -514,7 +514,7 @@ mod tests {
 
         // Matching snapshot in post, identical definition → Steady, not
         // Latent (the lookup spans both stages, like the old status loop).
-        let mut onchange = current.clone();
+        let mut onchange = current;
         onchange.mode = HookMode::Always;
         assert_eq!(
             classify(&onchange, &state, &bodies(&[]), &bodies(&[])),

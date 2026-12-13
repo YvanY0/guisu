@@ -52,7 +52,7 @@ mod tests {
     fn test_encrypt_decrypt_roundtrip() {
         let identity = Identity::generate();
         let recipient = identity.to_public();
-        let recipients = vec![recipient.clone()];
+        let recipients = vec![recipient];
 
         let original = b"test data for roundtrip";
 

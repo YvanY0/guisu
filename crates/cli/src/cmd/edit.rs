@@ -369,7 +369,7 @@ mod tests {
 
         let result = find_source_file(
             &source_dir,
-            &AbsPath::new(dest_dir.clone()).expect("dest abs"),
+            &AbsPath::new(dest_dir).expect("dest abs"),
             &target_file,
             &config,
         );
@@ -399,7 +399,7 @@ mod tests {
 
         let result = find_source_file(
             &source_dir,
-            &AbsPath::new(dest_dir.clone()).expect("dest abs"),
+            &AbsPath::new(dest_dir).expect("dest abs"),
             &target_file,
             &config,
         );
@@ -429,7 +429,7 @@ mod tests {
 
         let result = find_source_file(
             &source_dir,
-            &AbsPath::new(dest_dir.clone()).expect("dest abs"),
+            &AbsPath::new(dest_dir).expect("dest abs"),
             &target_file,
             &config,
         );
@@ -459,7 +459,7 @@ mod tests {
 
         let result = find_source_file(
             &source_dir,
-            &AbsPath::new(dest_dir.clone()).expect("dest abs"),
+            &AbsPath::new(dest_dir).expect("dest abs"),
             &target_file,
             &config,
         );
@@ -485,7 +485,7 @@ mod tests {
 
         let result = find_source_file(
             &source_dir,
-            &AbsPath::new(dest_dir.clone()).expect("dest abs"),
+            &AbsPath::new(dest_dir).expect("dest abs"),
             &target_file,
             &config,
         );
@@ -510,7 +510,7 @@ mod tests {
 
         let result = find_source_file(
             &source_dir,
-            &AbsPath::new(dest_dir.clone()).expect("dest abs"),
+            &AbsPath::new(dest_dir).expect("dest abs"),
             &target_file,
             &config,
         );
@@ -584,7 +584,7 @@ mod tests {
 
         let result = find_source_file(
             &source_dir,
-            &AbsPath::new(dest_dir.clone()).expect("dest abs"),
+            &AbsPath::new(dest_dir).expect("dest abs"),
             &target_file,
             &config,
         );

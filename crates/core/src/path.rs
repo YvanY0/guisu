@@ -889,7 +889,7 @@ mod tests {
         let file_path = temp_dir.path().join("file.txt");
         std::fs::write(&file_path, "content").unwrap();
 
-        let abs = AbsPath::new(file_path.clone()).unwrap();
+        let abs = AbsPath::new(file_path).unwrap();
         let canonical = abs.canonicalize().expect("Should canonicalize");
 
         // Canonical path should be absolute

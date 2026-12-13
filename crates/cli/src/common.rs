@@ -41,7 +41,7 @@ impl ResolvedPaths {
         } else {
             // Directory doesn't exist, use absolute path
             let abs_path = if dotfiles_dir.is_absolute() {
-                dotfiles_dir.clone()
+                dotfiles_dir
             } else {
                 std::env::current_dir()?.join(&dotfiles_dir)
             };

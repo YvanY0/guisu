@@ -1661,7 +1661,7 @@ mod tests {
         let absolute_outside = outside.to_string_lossy().into_owned();
 
         let mut metadata = guisu_engine::state::Metadata::default();
-        metadata.remove.add(absolute_outside.clone());
+        metadata.remove.add(absolute_outside);
 
         let result = apply_removed_paths(
             &metadata,

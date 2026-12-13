@@ -113,7 +113,7 @@ mod tests {
             preview_lines: 20,
         };
 
-        let config = ConfigInfo::new(age.clone(), bitwarden.clone(), ui.clone());
+        let config = ConfigInfo::new(age, bitwarden, ui);
 
         assert!(config.age.derive);
         assert_eq!(config.bitwarden.provider, "bw");

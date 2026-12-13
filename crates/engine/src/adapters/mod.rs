@@ -173,7 +173,7 @@ mod tests {
     fn test_processor_with_multiple_flags() {
         let identity = Identity::generate();
         let engine = TemplateEngine::new();
-        let processor = create_processor(vec![identity.clone()], engine);
+        let processor = create_processor(vec![identity], engine);
 
         // Create template content
         let template = "User: {{ user }}\nRole: {{ role }}";

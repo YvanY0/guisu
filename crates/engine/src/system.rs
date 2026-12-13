@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(
             ops[0],
             Operation::WriteFile {
-                path: path.clone(),
+                path,
                 size: 5,
                 mode: Some(0o644),
             }
@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(
             ops[0],
             Operation::CreateDir {
-                path: path.clone(),
+                path,
                 mode: Some(0o755),
             }
         );
@@ -435,7 +435,7 @@ mod tests {
 
         let ops = sys.operations();
         assert_eq!(ops.len(), 1);
-        assert_eq!(ops[0], Operation::Remove { path: path.clone() });
+        assert_eq!(ops[0], Operation::Remove { path });
     }
 
     #[test]
@@ -451,7 +451,7 @@ mod tests {
         assert_eq!(
             ops[0],
             Operation::Symlink {
-                link: link.clone(),
+                link,
                 target: std::path::PathBuf::from("/actual/target"),
             }
         );

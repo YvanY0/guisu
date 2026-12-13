@@ -159,13 +159,19 @@ fn get_compiled_regex(pattern: &str) -> Result<regex::Regex, minijinja::Error> {
     // Recover from a poisoned lock: the cache holds compiled regexes, and
     // a panic elsewhere does not make them unusable. Panicking here would
     // make every later template that uses a regex fail.
-    let mut cache_guard = cache
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    //
+    // The lock is only held for the lookup and the insert. Compiling happens
+    // in between without the lock, so a slow pattern cannot block every
+    // other template that uses a regex.
+    {
+        let mut cache_guard = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-    // Try to get from cache (this updates LRU position if found)
-    if let Some(re) = cache_guard.get(pattern) {
-        return Ok(re.clone());
+        // Try to get from cache (this updates LRU position if found)
+        if let Some(re) = cache_guard.get(pattern) {
+            return Ok(re.clone());
+        }
     }
 
     // Cache miss - compile new regex
@@ -181,7 +187,12 @@ fn get_compiled_regex(pattern: &str) -> Result<regex::Regex, minijinja::Error> {
         })?;
 
     // Store in cache (LRU automatically evicts least recently used entry if full)
-    cache_guard.put(pattern.to_owned(), re.clone());
+    {
+        let mut cache_guard = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache_guard.put(pattern.to_owned(), re.clone());
+    }
     Ok(re)
 }
 

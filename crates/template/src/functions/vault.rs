@@ -77,6 +77,10 @@ impl BitwardenCache {
         }
     }
 
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the lock is held across the provider call on purpose: it makes concurrent renders of the same item spawn one provider call instead of racing the cache"
+    )]
     fn get_or_fetch(&self, cmd: VaultCommand<'_>) -> Result<JsonValue, guisu_vault::Error> {
         let cache_key = cmd.cache_key();
 
@@ -443,6 +447,10 @@ fn get_single_field(
 ///
 /// Returns error if BWS CLI is not available, access token is missing, or secret retrieval fails
 #[cfg(feature = "bws")]
+#[expect(
+    clippy::significant_drop_tightening,
+    reason = "the lock must outlive the provider borrow; it serialises access to the provider's unsynchronised cache"
+)]
 pub fn bitwarden_secrets(args: &[Value]) -> Result<Value, minijinja::Error> {
     if args.is_empty() {
         return Err(minijinja::Error::new(
@@ -458,7 +466,11 @@ pub fn bitwarden_secrets(args: &[Value]) -> Result<Value, minijinja::Error> {
         )
     })?;
 
-    // Get or create the cached provider
+    // Get or create the cached provider.
+    //
+    // The lock stays held across `execute_cached` on purpose: the provider
+    // keeps its own cache in a plain map, so the lock is what serialises
+    // concurrent renders that would otherwise race on it.
     let mut cache = BWS_CACHE.lock().unwrap_or_else(|poisoned| {
         // Recover from poisoned lock - cache may be lost but we can recreate it
         poisoned.into_inner()

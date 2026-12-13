@@ -719,12 +719,17 @@ impl InteractiveDiffViewer {
 
 /// Helper function to create a centered rect
 fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
+    // A percentage above 100 would underflow the remainder, so the
+    // subtraction saturates.
+    let margin_y = 100u16.saturating_sub(percent_y) / 2;
+    let margin_x = 100u16.saturating_sub(percent_x) / 2;
+
     let popup_layout = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Percentage((100 - percent_y) / 2),
+            Constraint::Percentage(margin_y),
             Constraint::Percentage(percent_y),
-            Constraint::Percentage((100 - percent_y) / 2),
+            Constraint::Percentage(margin_y),
         ])
         .split(r);
     let Some(popup_area) = popup_layout.get(1).copied() else {
@@ -734,9 +739,9 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
     let popup_layout = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
-            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(margin_x),
             Constraint::Percentage(percent_x),
-            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(margin_x),
         ])
         .split(popup_area);
 
@@ -905,6 +910,10 @@ mod tests {
             lines: vec![],
         };
 
+        #[expect(
+            clippy::redundant_clone,
+            reason = "the clone is what this test exercises"
+        )]
         let cloned = hunk.clone();
         assert_eq!(cloned.old_range, (1, 1));
         assert_eq!(cloned.new_range, (1, 1));
@@ -1010,6 +1019,10 @@ mod tests {
             FileStatus::Modified,
         );
 
+        #[expect(
+            clippy::redundant_clone,
+            reason = "the clone is what this test exercises"
+        )]
         let cloned = diff.clone();
         assert_eq!(cloned.path, "test.txt");
         assert_eq!(cloned.status, FileStatus::Modified);
