@@ -41,7 +41,13 @@ repos:
         stages: [pre-push]
       - id: cargo-deny-pre-push
         name: cargo deny
-        entry: cargo deny check advisories licenses bans sources
+        # Git exports GIT_DIR when running hooks in a linked worktree.
+        # cargo-deny clones/updates the RustSec advisory database, and with
+        # GIT_DIR inherited its `git` calls act on this repository instead:
+        # it checks this repo's files out into the advisory database and
+        # resets this branch to FETCH_HEAD. Clear it so cargo-deny sees the
+        # advisory database as its own repository.
+        entry: env -u GIT_DIR -u GIT_WORK_TREE cargo deny check advisories licenses bans sources
         language: system
         types: [rust]
         pass_filenames: false
