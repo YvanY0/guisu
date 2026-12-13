@@ -404,14 +404,18 @@ impl DestinationState {
             return Ok(DestEntry::missing(rel_path.clone()));
         }
 
-        let metadata = system.metadata(abs_path)?;
+        // Read the metadata of the link itself, not of what it points at.
+        // `fs::metadata` follows symlinks, so `is_symlink()` would always be
+        // false and every symlinked dotfile would be misread as a regular
+        // file.
+        let metadata = system.symlink_metadata(abs_path)?;
 
-        if metadata.is_dir() {
-            let mode = Self::extract_mode(&metadata);
-            Ok(DestEntry::directory(rel_path.clone(), mode))
-        } else if metadata.is_symlink() {
+        if metadata.file_type().is_symlink() {
             let target = system.read_link(abs_path)?;
             Ok(DestEntry::symlink(rel_path.clone(), target))
+        } else if metadata.is_dir() {
+            let mode = Self::extract_mode(&metadata);
+            Ok(DestEntry::directory(rel_path.clone(), mode))
         } else {
             let content = system.read_file(abs_path)?;
             let mode = Self::extract_mode(&metadata);
@@ -639,7 +643,7 @@ impl SourceState {
                 // Apply ignore matcher if provided
                 if let Some(matcher) = matcher
                     && let Ok(rel_path) = path.strip_prefix(root_path)
-                    && matcher.is_ignored(rel_path, None)
+                    && matcher.is_ignored(rel_path, false)
                 {
                     return None;
                 }

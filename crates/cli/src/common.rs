@@ -277,6 +277,30 @@ impl RuntimeContext {
     }
 }
 
+/// Load the age identities a command should use for decryption.
+///
+/// Loading can fail: the identity file named in `.guisu.toml` may be
+/// missing or unreadable. That failure is deliberately **not** fatal here.
+///
+/// A dotfile repository is shared between machines, and `[age] identity`
+/// travels with it. On a machine that has not generated its key yet the
+/// file is legitimately absent, and a command that never decrypts anything
+/// (`guisu hooks run`, `guisu status` on a repo without secrets) must still
+/// work.
+///
+/// When an identity really is needed, the failure surfaces at the decrypt
+/// step instead: the whole-file decryptor reports `NoIdentity` and the
+/// inline `age:` decryptor refuses to hand back ciphertext.
+pub fn load_age_identities(config: &Config) -> Vec<guisu_crypto::Identity> {
+    match config.age_identities() {
+        Ok(identities) => identities,
+        Err(e) => {
+            tracing::warn!("Could not load age identity: {e}");
+            Vec::new()
+        }
+    }
+}
+
 /// Resolve a target path: tilde-expand it, convert to absolute
 /// (canonicalized if it exists; otherwise the path itself is used),
 /// and reduce it to its path under `dest_abs`.
@@ -788,9 +812,11 @@ mod tests {
         let temp_db = TempDir::new().expect("Failed to create temp db dir");
         let context = test_runtime_context(config, &source_dir, &dest_dir, &temp_db);
 
-        // Should generate a dummy identity when no identities configured
+        // No identity is configured, which is the normal state for a user
+        // who does not use age. Loading identities succeeds with an empty
+        // list, and the primary identity falls back to a generated dummy
+        // rather than failing the whole command.
         let identity = context.primary_identity();
-        // Will fail to load identities, but that's expected
-        assert!(identity.is_err());
+        assert!(identity.is_ok(), "expected a dummy identity: {identity:?}");
     }
 }

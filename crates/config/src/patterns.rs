@@ -135,9 +135,14 @@ impl IgnoreMatcher {
     /// - Negation patterns (! prefix)
     /// - Last match wins semantics
     ///
-    /// The `is_dir` parameter indicates whether the path represents a directory.
-    /// This is important for patterns ending with `/` which only match directories.
-    /// Defaults to checking if the path exists and is a directory on the filesystem.
+    /// The `is_dir` parameter indicates whether the path represents a
+    /// directory. It is important for patterns ending with `/`, which only
+    /// match directories.
+    ///
+    /// The caller must supply it. Deriving it from the filesystem would
+    /// mean stat-ing a path that is relative to the match root, which
+    /// resolves against the process working directory instead and answers
+    /// a different question than the one being asked.
     ///
     /// # Examples
     ///
@@ -148,24 +153,20 @@ impl IgnoreMatcher {
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let matcher = IgnoreMatcher::from_ignores_toml(Path::new("."))?;
     ///
-    /// // Check if a file path should be ignored (auto-detect is_dir)
-    /// if matcher.is_ignored(Path::new(".config/nvim/init.lua"), None) {
+    /// // A file
+    /// if matcher.is_ignored(Path::new(".config/nvim/init.lua"), false) {
     ///     println!("File is ignored");
     /// }
     ///
-    /// // Or explicitly specify if it's a directory
-    /// if matcher.is_ignored(Path::new(".config"), Some(true)) {
+    /// // A directory
+    /// if matcher.is_ignored(Path::new(".config"), true) {
     ///     println!("Directory is ignored");
     /// }
     /// # Ok(())
     /// # }
     /// ```
     #[must_use]
-    pub fn is_ignored(&self, path: &Path, is_dir: Option<bool>) -> bool {
-        // The gitignore matcher needs to know if the path is a directory
-        // If not explicitly provided, try to check if it exists and is a dir
-        let is_dir = is_dir.unwrap_or_else(|| path.is_dir());
-
+    pub fn is_ignored(&self, path: &Path, is_dir: bool) -> bool {
         // matched() returns Match enum:
         // - Match::None: not matched
         // - Match::Ignore(_): matched an ignore pattern (should be ignored)
@@ -202,8 +203,8 @@ global = ["*.log", ".DS_Store"]
         let matcher = IgnoreMatcher::from_ignores_toml(&source_dir).unwrap();
 
         // Test that matcher was created successfully
-        assert!(matcher.is_ignored(Path::new("test.log"), None));
-        assert!(matcher.is_ignored(Path::new(".DS_Store"), None));
+        assert!(matcher.is_ignored(Path::new("test.log"), false));
+        assert!(matcher.is_ignored(Path::new(".DS_Store"), false));
     }
 
     #[test]
@@ -217,10 +218,10 @@ global = [".config/*", "!.config/atuin/"]
         let matcher = IgnoreMatcher::from_ignores_toml(&source_dir).unwrap();
 
         // .config/* should be ignored
-        assert!(matcher.is_ignored(Path::new(".config/nvim"), Some(true)));
+        assert!(matcher.is_ignored(Path::new(".config/nvim"), true));
 
         // !.config/atuin/ should NOT be ignored
-        assert!(!matcher.is_ignored(Path::new(".config/atuin/config.toml"), None));
+        assert!(!matcher.is_ignored(Path::new(".config/atuin/config.toml"), false));
     }
 
     #[test]
@@ -231,8 +232,8 @@ global = [".config/*", "!.config/atuin/"]
 
         let matcher = IgnoreMatcher::from_ignores_toml(&source_dir).unwrap();
 
-        assert!(matcher.is_ignored(Path::new("file.txt"), None));
-        assert!(!matcher.is_ignored(Path::new("other.txt"), None));
+        assert!(matcher.is_ignored(Path::new("file.txt"), false));
+        assert!(!matcher.is_ignored(Path::new("other.txt"), false));
     }
 
     #[test]
@@ -243,9 +244,9 @@ global = [".config/*", "!.config/atuin/"]
 
         let matcher = IgnoreMatcher::from_ignores_toml(&source_dir).unwrap();
 
-        assert!(matcher.is_ignored(Path::new("test.log"), None));
-        assert!(matcher.is_ignored(Path::new("error.log"), None));
-        assert!(!matcher.is_ignored(Path::new("test.txt"), None));
+        assert!(matcher.is_ignored(Path::new("test.log"), false));
+        assert!(matcher.is_ignored(Path::new("error.log"), false));
+        assert!(!matcher.is_ignored(Path::new("test.txt"), false));
     }
 
     #[test]
@@ -263,11 +264,11 @@ global = [".config/*", "!.config/atuin/"]
         let matcher = IgnoreMatcher::from_ignores_toml(&source_dir).unwrap();
 
         // Pattern .config/** matches everything under .config/
-        assert!(matcher.is_ignored(Path::new(".config/foo"), Some(true)));
-        assert!(matcher.is_ignored(Path::new(".config/foo/bar"), Some(true)));
-        assert!(matcher.is_ignored(Path::new(".config/nvim/init.lua"), Some(false)));
+        assert!(matcher.is_ignored(Path::new(".config/foo"), true));
+        assert!(matcher.is_ignored(Path::new(".config/foo/bar"), true));
+        assert!(matcher.is_ignored(Path::new(".config/nvim/init.lua"), false));
         // .confi doesn't match the pattern
-        assert!(!matcher.is_ignored(Path::new(".confi"), Some(true)));
+        assert!(!matcher.is_ignored(Path::new(".confi"), true));
     }
 
     #[test]
@@ -279,8 +280,8 @@ global = [".config/*", "!.config/atuin/"]
         let matcher = IgnoreMatcher::from_ignores_toml(&source_dir).unwrap();
 
         // .config/* matches both files and directories under .config/
-        assert!(matcher.is_ignored(Path::new(".config/foo"), Some(true)));
-        assert!(matcher.is_ignored(Path::new(".config/bar"), Some(false)));
+        assert!(matcher.is_ignored(Path::new(".config/foo"), true));
+        assert!(matcher.is_ignored(Path::new(".config/bar"), false));
     }
 
     #[test]
@@ -294,10 +295,10 @@ global = [".config/*", "!.config/atuin/"]
         let matcher = IgnoreMatcher::from_ignores_toml(&source_dir).unwrap();
 
         // Matches .config/* -> ignored
-        assert!(matcher.is_ignored(Path::new(".config/random"), None));
+        assert!(matcher.is_ignored(Path::new(".config/random"), false));
 
         // Matches !.config/atuin/ -> not ignored
-        assert!(!matcher.is_ignored(Path::new(".config/atuin/config.toml"), None));
+        assert!(!matcher.is_ignored(Path::new(".config/atuin/config.toml"), false));
     }
 
     #[test]
@@ -311,10 +312,10 @@ global = [".config/*", "!.config/atuin/", ".config/atuin/secret"]
         let matcher = IgnoreMatcher::from_ignores_toml(&source_dir).unwrap();
 
         // Last pattern .config/atuin/secret wins
-        assert!(matcher.is_ignored(Path::new(".config/atuin/secret"), None));
+        assert!(matcher.is_ignored(Path::new(".config/atuin/secret"), false));
 
         // Negation pattern wins for other files
-        assert!(!matcher.is_ignored(Path::new(".config/atuin/config.toml"), None));
+        assert!(!matcher.is_ignored(Path::new(".config/atuin/config.toml"), false));
     }
 
     #[test]
@@ -336,10 +337,10 @@ global = [".config/*", "!.config/atuin/", ".config/atuin/secret"]
         let matcher = IgnoreMatcher::from_ignores_toml(&source_dir).unwrap();
 
         // Pattern matches directory at any level and all its contents
-        assert!(matcher.is_ignored(Path::new("DankMaterialShell"), Some(true)));
-        assert!(matcher.is_ignored(Path::new(".config/DankMaterialShell"), Some(true)));
-        assert!(matcher.is_ignored(Path::new(".config/DankMaterialShell/file.txt"), Some(false)));
-        assert!(matcher.is_ignored(Path::new("DankMaterialShell/foo/bar.txt"), Some(false)));
+        assert!(matcher.is_ignored(Path::new("DankMaterialShell"), true));
+        assert!(matcher.is_ignored(Path::new(".config/DankMaterialShell"), true));
+        assert!(matcher.is_ignored(Path::new(".config/DankMaterialShell/file.txt"), false));
+        assert!(matcher.is_ignored(Path::new("DankMaterialShell/foo/bar.txt"), false));
     }
 
     #[test]
@@ -351,7 +352,7 @@ global = [".config/*", "!.config/atuin/", ".config/atuin/secret"]
         let matcher = IgnoreMatcher::from_ignores_toml(&source_dir).unwrap();
 
         // No patterns means nothing is ignored
-        assert!(!matcher.is_ignored(Path::new("anything"), None));
+        assert!(!matcher.is_ignored(Path::new("anything"), false));
     }
 
     #[test]
@@ -390,12 +391,9 @@ global = [".config/*", "!.config/atuin/", ".config/atuin/secret"]
         );
 
         // According to gitignore semantics, DankMaterialShell should match at any level
-        assert!(matcher.is_ignored(Path::new("DankMaterialShell"), Some(true)));
-        assert!(matcher.is_ignored(Path::new("DankMaterialShell/config"), Some(false)));
-        assert!(matcher.is_ignored(Path::new(".config/DankMaterialShell"), Some(true)));
-        assert!(matcher.is_ignored(
-            Path::new(".config/DankMaterialShell/theme.json"),
-            Some(false)
-        ));
+        assert!(matcher.is_ignored(Path::new("DankMaterialShell"), true));
+        assert!(matcher.is_ignored(Path::new("DankMaterialShell/config"), false));
+        assert!(matcher.is_ignored(Path::new(".config/DankMaterialShell"), true));
+        assert!(matcher.is_ignored(Path::new(".config/DankMaterialShell/theme.json"), false));
     }
 }

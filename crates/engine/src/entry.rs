@@ -100,6 +100,12 @@ impl SourceEntry {
         self.attributes().is_some_and(|a| a.is_template)
     }
 
+    /// Check if this entry is a directory
+    #[must_use]
+    pub fn is_directory(&self) -> bool {
+        matches!(self, SourceEntry::Directory { .. })
+    }
+
     /// Check if this entry is encrypted
     #[must_use]
     pub fn is_encrypted(&self) -> bool {
@@ -171,6 +177,13 @@ impl TargetEntry {
             TargetEntry::File { mode, .. } | TargetEntry::Directory { mode, .. } => *mode,
             TargetEntry::Symlink { .. } => None,
         }
+    }
+
+    /// Check if this entry is a directory
+    #[inline]
+    #[must_use]
+    pub fn is_directory(&self) -> bool {
+        matches!(self, TargetEntry::Directory { .. })
     }
 }
 

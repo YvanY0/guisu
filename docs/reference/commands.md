@@ -60,6 +60,8 @@ guisu add PATH... [FLAGS]
 | `--force`, `-f` | Overwrite an existing source entry. |
 | `--secrets {ignore\|warning\|error}` | How to handle files containing secrets (default `warning`). |
 
+A symlink is added as a symlink, not as a copy of what it points at.
+
 ### `guisu apply`
 
 ```bash
@@ -71,6 +73,11 @@ guisu apply [FILES]... [FLAGS]
 | `--dry-run`, `-n` | Show planned changes without writing. |
 | `--force`, `-f` | Overwrite destination without prompting. |
 | `--interactive`, `-i` | Open the TUI for every conflict. |
+
+Each file is written to a temporary file next to its destination and then
+renamed into place, so an interrupted run never leaves a half-written file
+behind. A destination that is a symlink keeps its symlink: the content goes
+to the file the link points at.
 
 ### `guisu diff`
 

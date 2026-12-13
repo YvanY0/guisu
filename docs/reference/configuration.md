@@ -26,12 +26,12 @@ The full schema of `.guisu.toml`. Every key is optional; Guisu applies a default
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `identity` | path | `~/.config/guisu/key.txt` | Overrides the default identity path. A missing identity file is an error. |
+| `identity` | path | `~/.config/guisu/key.txt` | Overrides the default identity path. The default location is optional: if the file is missing there is simply no identity. A configured path that is missing is reported, and becomes an error when a value needs decrypting. |
 | `identities` | list of path (nullable) | `null` | Multiple identity files; any one can decrypt. |
 | `recipient` | string | — | Single post-quantum age recipient. |
 | `recipients` | list of string | `[]` | Multiple post-quantum recipients; encryption writes to all. |
 | `derive` | bool | `false` | Derive a recipient from the identity for encryption. Alias: `symmetric`. |
-| `failOnDecryptError` | bool | `true` | Fail `apply` if a `.age` file cannot be decrypted. `false` logs a warning and continues with encrypted content. |
+| `failOnDecryptError` | bool | `true` | Fail `apply` if an `.age` file or an inline `age:` value cannot be decrypted, or if no identity is available to decrypt it. `false` logs a warning and continues with encrypted content. |
 
 ## `[bitwarden]`
 

@@ -12,7 +12,7 @@ use guisu_engine::verify::{decrypt_inline_age_values, matches_dest};
 use owo_colors::OwoColorize;
 use rayon::prelude::*;
 use std::fs;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
@@ -200,11 +200,11 @@ pub(crate) fn setup_content_processor(
 
     let template_engine = crate::create_template_engine(source_dir, identities, config);
 
-    let identity = identities
-        .first()
-        .map_or_else(guisu_crypto::Identity::generate, std::clone::Clone::clone);
-
-    let decryptor = CryptoDecryptorAdapter::new(identity);
+    // Every configured identity is handed to the decryptor: it tries them in
+    // order, and reports `NoIdentity` when there are none. Generating a
+    // throwaway key here would turn "no key configured" into a confusing
+    // "no identity matched" decryption failure.
+    let decryptor = CryptoDecryptorAdapter::new(identities.as_ref().clone());
     let renderer = TemplateRendererAdapter::new(template_engine);
     ContentProcessor::new(decryptor, renderer)
 }
@@ -301,7 +301,7 @@ fn filter_entries_to_apply<'a>(
                 return false;
             }
 
-            if ignore_matcher.is_ignored(entry.path().as_path(), None) {
+            if ignore_matcher.is_ignored(entry.path().as_path(), entry.is_directory()) {
                 debug!(path = %target_path, "Skipping ignored file");
                 return false;
             }
@@ -612,6 +612,32 @@ fn render_conflict_diff(
     true
 }
 
+/// The path a destination file's content should actually be written to.
+///
+/// A symlinked destination keeps its symlink: the content goes to the file
+/// the link points at. Renaming over the link itself would silently replace
+/// the symlink with a regular file, which breaks setups where `~/.zshrc`
+/// points into a managed directory.
+///
+/// # Errors
+///
+/// Returns an error if the destination is a symlink that cannot be resolved.
+fn resolve_write_target(dest_path: &AbsPath) -> Result<AbsPath> {
+    let Ok(metadata) = fs::symlink_metadata(dest_path.as_path()) else {
+        // No file there yet: the destination is created as a regular file.
+        return Ok(dest_path.clone());
+    };
+
+    if !metadata.file_type().is_symlink() {
+        return Ok(dest_path.clone());
+    }
+
+    let resolved = fs::canonicalize(dest_path.as_path())
+        .with_context(|| format!("Failed to resolve symlink: {dest_path:?}"))?;
+
+    AbsPath::new(resolved).with_context(|| format!("Failed to resolve symlink: {dest_path:?}"))
+}
+
 /// Apply entry and handle errors, returning entry data for batch save
 ///
 /// Returns `Some((path, content, mode))` if the entry was successfully applied and needs state saved
@@ -758,7 +784,7 @@ impl Command for ApplyCommand {
 
         // Load age identities for decryption
         let spinner = progress::create_spinner("Loading identities...");
-        let identities = Arc::new(config.age_identities().unwrap_or_default());
+        let identities = Arc::new(crate::common::load_age_identities(config));
         spinner.finish_and_clear();
 
         // Detect if output is to a terminal for icon auto mode
@@ -931,11 +957,30 @@ fn apply_target_entry(
             let final_content =
                 decrypt_inline_age_values(content, identities, fail_on_decrypt_error)?;
 
-            // Write file with atomic permission setting to avoid TOCTOU race condition
+            // A symlinked destination keeps its symlink: the content goes to
+            // the file the link points at. Renaming over the link itself
+            // would silently replace the symlink with a regular file.
+            let write_target = resolve_write_target(dest_path)?;
+
+            // Write to a temporary file next to the destination and rename it into
+            // place. Writing in place truncates the destination first, so a
+            // crash, a full disk or a Ctrl-C would leave the user with an
+            // empty or half-written ~/.zshrc. The rename makes the swap
+            // atomic.
+            let parent = write_target
+                .as_path()
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new("."));
+            let mut temp = tempfile::NamedTempFile::new_in(parent).with_context(|| {
+                format!("Failed to create temporary file in {}", parent.display())
+            })?;
+
+            temp.write_all(&final_content)
+                .with_context(|| format!("Failed to write file content: {dest_path:?}"))?;
+
             #[cfg(unix)]
             {
-                use std::io::Write;
-                use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+                use std::os::unix::fs::PermissionsExt;
 
                 // Determine permissions to use
                 // - If source has mode, use it (source is authoritative)
@@ -943,37 +988,17 @@ fn apply_target_entry(
                 // - Default to 0o600 (owner read/write only) for security
                 let mode_to_use = mode.or(existing_mode).unwrap_or(DEFAULT_SECURE_MODE);
 
-                // Create file with permissions atomically (no TOCTOU window)
-                let mut file = fs::OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(true)
-                    .mode(mode_to_use)
-                    .open(dest_path.as_path())
-                    .with_context(|| format!("Failed to create file: {dest_path:?}"))?;
-
-                file.write_all(&final_content)
-                    .with_context(|| format!("Failed to write file content: {dest_path:?}"))?;
-
-                // OpenOptions::mode() is only honored when the file is newly
-                // created. For files that already existed (the common case
-                // during `apply` after a small content edit), the kernel
-                // preserves the previous mode. Chmod explicitly so source's
-                // mode is always authoritative, as documented.
-                let current_mode = file.metadata().ok().map(|m| m.permissions().mode());
-                if current_mode != Some(mode_to_use) {
-                    let permissions = std::fs::Permissions::from_mode(mode_to_use);
-                    fs::set_permissions(dest_path.as_path(), permissions)
-                        .with_context(|| format!("Failed to set permissions: {dest_path:?}"))?;
-                }
+                // Set the mode before the rename, so the file never exists
+                // at the destination with the wrong permissions.
+                let permissions = std::fs::Permissions::from_mode(mode_to_use);
+                temp.as_file()
+                    .set_permissions(permissions)
+                    .with_context(|| format!("Failed to set permissions: {dest_path:?}"))?;
             }
 
-            #[cfg(not(unix))]
-            {
-                // On non-Unix systems, use standard write (no mode support)
-                fs::write(dest_path.as_path(), &final_content)
-                    .with_context(|| format!("Failed to write file: {:?}", dest_path))?;
-            }
+            temp.persist(write_target.as_path())
+                .map_err(|e| e.error)
+                .with_context(|| format!("Failed to move file into place: {dest_path:?}"))?;
 
             Ok(())
         }
@@ -1262,12 +1287,20 @@ mod tests {
 
     #[test]
     fn test_decrypt_inline_age_values_empty_identities() {
-        let content = b"password: age:encrypted-value";
-        let identities = vec![];
+        // A file that carries an inline `age:` value but has no identity to
+        // decrypt it with. Failing loudly is the point: the alternative is
+        // writing the ciphertext into the destination and calling it a
+        // success.
+        let identity = guisu_crypto::Identity::generate();
+        let encrypted = guisu_crypto::encrypt_inline("s3cret", &[identity.to_public()]).unwrap();
+        let content = format!("password: {encrypted}\n").into_bytes();
 
-        let result = decrypt_inline_age_values(content, &identities, true).unwrap();
-        // Should return original content when no identities
-        assert_eq!(result, content);
+        let result = decrypt_inline_age_values(&content, &[], true);
+
+        assert!(
+            result.is_err(),
+            "expected an error when no identity is available"
+        );
     }
 
     #[test]
@@ -1430,6 +1463,80 @@ mod tests {
                 "apply must chmod existing dest to source mode (was {actual_mode:o})"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_apply_target_entry_keeps_a_symlinked_destination_a_symlink() {
+        // A symlinked destination keeps its symlink: the content is written
+        // to the file the link points at. Renaming over the link itself
+        // would replace the symlink with a regular file.
+        let temp = TempDir::new().expect("Failed to create temp dir");
+        let temp_canon =
+            std::fs::canonicalize(temp.path()).expect("Failed to canonicalize temp dir");
+        let dest_dir = AbsPath::new(temp_canon).expect("Failed to create AbsPath");
+        let rel = guisu_core::path::RelPath::new("link.txt".into()).expect("Invalid rel path");
+        let dest_path = dest_dir.join(&rel);
+
+        let real_file = dest_dir.as_path().join("real.txt");
+        std::fs::write(&real_file, b"old").expect("Failed to write real file");
+        std::os::unix::fs::symlink(&real_file, dest_path.as_path())
+            .expect("Failed to create symlink");
+
+        let content = b"new content".to_vec();
+        let content_hash = hash_content(&content);
+        let entry = TargetEntry::File {
+            path: rel,
+            content,
+            content_hash,
+            mode: Some(0o644),
+        };
+
+        apply_target_entry(&entry, &dest_path, &[], false).expect("apply failed");
+
+        let metadata =
+            std::fs::symlink_metadata(dest_path.as_path()).expect("destination disappeared");
+        assert!(
+            metadata.file_type().is_symlink(),
+            "the destination must stay a symlink"
+        );
+        assert_eq!(
+            std::fs::read(&real_file).expect("real file missing"),
+            b"new content",
+            "the content must land in the file the link points at"
+        );
+    }
+
+    #[test]
+    fn test_apply_target_entry_leaves_no_temporary_files_behind() {
+        let temp = TempDir::new().expect("Failed to create temp dir");
+        let temp_canon =
+            std::fs::canonicalize(temp.path()).expect("Failed to canonicalize temp dir");
+        let dest_dir = AbsPath::new(temp_canon).expect("Failed to create AbsPath");
+        let rel = guisu_core::path::RelPath::new("file.txt".into()).expect("Invalid rel path");
+        let dest_path = dest_dir.join(&rel);
+
+        let content = b"content".to_vec();
+        let content_hash = hash_content(&content);
+        let entry = TargetEntry::File {
+            path: rel,
+            content,
+            content_hash,
+            mode: Some(0o644),
+        };
+
+        apply_target_entry(&entry, &dest_path, &[], false).expect("apply failed");
+
+        let leftovers: Vec<_> = std::fs::read_dir(dest_dir.as_path())
+            .expect("Failed to read destination dir")
+            .filter_map(std::result::Result::ok)
+            .filter(|e| e.file_name() != "file.txt")
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "apply left temporary files behind: {leftovers:?}"
+        );
     }
 
     #[test]

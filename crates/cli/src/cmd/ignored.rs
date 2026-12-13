@@ -65,7 +65,7 @@ pub fn run_list(source_dir: &Path, dest_dir: &Path, config: &Config) -> Result<(
             let mut is_ignored = false;
 
             // Check the file itself (use relative path)
-            if matcher.is_ignored(target_path.as_path(), None) {
+            if matcher.is_ignored(target_path.as_path(), false) {
                 is_ignored = true;
             }
 
@@ -78,7 +78,7 @@ pub fn run_list(source_dir: &Path, dest_dir: &Path, config: &Config) -> Result<(
                         break;
                     }
 
-                    if matcher.is_ignored(parent, None) {
+                    if matcher.is_ignored(parent, true) {
                         is_ignored = true;
                         break;
                     }

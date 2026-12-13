@@ -62,10 +62,24 @@ pub trait System {
 
     /// Get file metadata
     ///
+    /// Follows symbolic links: the metadata describes the file the link
+    /// points at.
+    ///
     /// # Errors
     ///
     /// Returns an error if metadata cannot be read (e.g., file not found, permission denied)
     fn metadata(&self, path: &AbsPath) -> Result<Metadata>;
+
+    /// Get metadata for a path without following symbolic links
+    ///
+    /// The metadata describes the link itself, so `is_symlink()` is true
+    /// for a symbolic link. Use this to tell a link apart from the file
+    /// it points at.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if metadata cannot be read (e.g., file not found, permission denied)
+    fn symlink_metadata(&self, path: &AbsPath) -> Result<Metadata>;
 
     /// Create a symbolic link
     ///
@@ -184,6 +198,13 @@ impl System for RealSystem {
 
     fn metadata(&self, path: &AbsPath) -> Result<Metadata> {
         fs::metadata(path.as_path()).map_err(|e| Error::Metadata {
+            path: path.as_path().to_path_buf(),
+            source: e,
+        })
+    }
+
+    fn symlink_metadata(&self, path: &AbsPath) -> Result<Metadata> {
+        fs::symlink_metadata(path.as_path()).map_err(|e| Error::Metadata {
             path: path.as_path().to_path_buf(),
             source: e,
         })
@@ -324,6 +345,14 @@ impl System for DryRunSystem {
     }
 
     fn metadata(&self, path: &AbsPath) -> Result<Metadata> {
+        // Can't get metadata in dry-run mode
+        Err(Error::Metadata {
+            path: path.as_path().to_path_buf(),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "dry-run mode"),
+        })
+    }
+
+    fn symlink_metadata(&self, path: &AbsPath) -> Result<Metadata> {
         // Can't get metadata in dry-run mode
         Err(Error::Metadata {
             path: path.as_path().to_path_buf(),

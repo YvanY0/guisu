@@ -17,6 +17,7 @@ pub use error::SilentFailure;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use command::Command;
@@ -442,9 +443,18 @@ fn handle_apply_command(
     // time whether the user targeted one entry or many — print the
     // summary unconditionally and let the per-entry gates decide what
     // to show.
-    println!();
+    //
+    // A closed pipe (`guisu apply | head -1`) is a normal way to use a
+    // CLI, not a failure of the apply, so it is not reported as one.
     let mut stdout = std::io::stdout();
-    stats.print_summary(&mut stdout, dry_run);
+    if writeln!(stdout).is_err() {
+        // Nothing to do: the reader went away before the summary.
+    }
+    match stats.print_summary(&mut stdout, dry_run) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+        Err(e) => return Err(anyhow::Error::new(e).context("Failed to write apply summary")),
+    }
 
     // A hook that failed fails the command. The script reported the
     // failure itself, so nothing is printed for it; a hook that could not

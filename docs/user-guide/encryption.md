@@ -19,9 +19,13 @@ This writes a post-quantum age identity to the identity configured in
 default config directory) when no identity is configured, and prints the PQ
 recipient. Pass `-o PATH` to write elsewhere.
 
-The default identity must exist at `~/.config/guisu/key.txt`. A missing
-identity file is an error that names the path that was looked for. The key
-must stay outside the source repository so a `git add` cannot publish it.
+The default location is optional. If `~/.config/guisu/key.txt` does not
+exist, guisu simply has no identity, which is the normal state for a
+repository that holds no secrets and for a machine that has not generated a
+key yet. A missing identity only becomes a failure when something actually
+needs decrypting: `apply` then refuses to write the encrypted value to the
+destination and says which file could not be decrypted. The key must stay
+outside the source repository so a `git add` cannot publish it.
 
 > [!NOTE]
 > `guisu age generate` never overwrites an existing key. Guisu now accepts only

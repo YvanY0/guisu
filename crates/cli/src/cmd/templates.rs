@@ -142,7 +142,7 @@ pub fn run_show(
         .with_context(|| format!("Failed to read template: {}", template_path.display()))?;
 
     // Load age identities for template rendering (encrypt/decrypt filters)
-    let identities = config.age_identities().unwrap_or_default();
+    let identities = crate::common::load_age_identities(config);
 
     // Load variables from .guisu/variables/ directory
     let guisu_dir = source_dir.guisu_dir();

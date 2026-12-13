@@ -290,7 +290,7 @@ fn run_impl(
     }
 
     // Load age identities for decryption
-    let identities = Arc::new(config.age_identities().unwrap_or_default());
+    let identities = Arc::new(crate::common::load_age_identities(config));
 
     // Load variables from .guisu/variables/ directory
     let guisu_dir = source_dir.guisu_dir();
@@ -311,10 +311,7 @@ fn run_impl(
     let template_engine = crate::create_template_engine(source_dir, &identities, config);
 
     // Create content processor with real decryptor and renderer
-    let identity = identities
-        .first()
-        .map_or_else(guisu_crypto::Identity::generate, std::clone::Clone::clone);
-    let decryptor = CryptoDecryptorAdapter::new(identity);
+    let decryptor = CryptoDecryptorAdapter::new(identities.as_ref().clone());
     let renderer = TemplateRendererAdapter::new(template_engine);
     let processor = ContentProcessor::new(decryptor, renderer);
 
@@ -557,7 +554,7 @@ fn process_entry_for_status(
     }
 
     // Skip if file is ignored
-    if ignore_matcher.is_ignored(target_path.as_path(), None) {
+    if ignore_matcher.is_ignored(target_path.as_path(), entry.is_directory()) {
         return None;
     }
 

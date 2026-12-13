@@ -14,10 +14,11 @@ use std::path::Path;
 ///
 /// # Errors
 ///
-/// Returns error if TOML files cannot be read or parsed
+/// Returns an error if the directory cannot be read, or if any of its
+/// variable files cannot be read or parsed. A malformed variable file is a
+/// configuration mistake the user has to know about: dropping it silently
+/// would render templates with missing values and leave no trace.
 pub fn load_variables(guisu_dir: &Path, platform: &str) -> Result<IndexMap<String, JsonValue>> {
-    use rayon::prelude::*;
-
     let mut variables = IndexMap::new();
 
     let variables_dir = guisu_dir.join("variables");
@@ -26,53 +27,65 @@ pub fn load_variables(guisu_dir: &Path, platform: &str) -> Result<IndexMap<Strin
     }
 
     // 1. Load platform-agnostic variables (parallel file reading + parsing)
-    if let Ok(entries) = fs::read_dir(&variables_dir) {
-        let paths: Vec<_> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_file())
-            .collect();
-
-        let loaded: Vec<_> = paths
-            .par_iter()
-            .filter_map(|path| load_variable_file(path).ok().flatten())
-            .collect();
-
-        for var_file in loaded {
-            let wrapped = IndexMap::from([(
-                var_file.stem,
-                JsonValue::Object(var_file.variables.into_iter().collect()),
-            )]);
-            merge_variables(&mut variables, wrapped);
-        }
-    }
+    load_variable_files(&variables_dir, &mut variables)?;
 
     // 2. Load platform-specific variables (parallel, overwrites)
     let platform_dir = variables_dir.join(platform);
-    if platform_dir.exists()
-        && let Ok(entries) = fs::read_dir(&platform_dir)
-    {
-        let paths: Vec<_> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_file())
-            .collect();
-
-        let loaded: Vec<_> = paths
-            .par_iter()
-            .filter_map(|path| load_variable_file(path).ok().flatten())
-            .collect();
-
-        for var_file in loaded {
-            let wrapped = IndexMap::from([(
-                var_file.stem,
-                JsonValue::Object(var_file.variables.into_iter().collect()),
-            )]);
-            merge_variables(&mut variables, wrapped);
-        }
+    if platform_dir.exists() {
+        load_variable_files(&platform_dir, &mut variables)?;
     }
 
     Ok(variables)
+}
+
+/// Load every variable file in `dir` and merge them into `variables`.
+///
+/// Files are read and parsed in parallel. The first failure (in path
+/// order) is reported; the rest are discarded with it.
+///
+/// # Errors
+///
+/// Returns an error if the directory cannot be listed, or if one of the
+/// variable files cannot be read or parsed.
+fn load_variable_files(dir: &Path, variables: &mut IndexMap<String, JsonValue>) -> Result<()> {
+    use rayon::prelude::*;
+
+    let entries = fs::read_dir(dir).map_err(|e| guisu_core::Error::FileRead {
+        path: dir.to_path_buf(),
+        source: e,
+    })?;
+
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| guisu_core::Error::FileRead {
+            path: dir.to_path_buf(),
+            source: e,
+        })?;
+        let path = entry.path();
+        if path.is_file() {
+            paths.push(path);
+        }
+    }
+
+    // `collect` into a `Vec` keeps the path order, so the reported error
+    // does not depend on which thread finished first.
+    let loaded: Vec<Result<Option<VariableFile>>> = paths
+        .par_iter()
+        .map(|path| load_variable_file(path))
+        .collect();
+
+    for result in loaded {
+        let Some(var_file) = result? else {
+            continue;
+        };
+        let wrapped = IndexMap::from([(
+            var_file.stem,
+            JsonValue::Object(var_file.variables.into_iter().collect()),
+        )]);
+        merge_variables(variables, wrapped);
+    }
+
+    Ok(())
 }
 
 /// Represents a loaded variable file with its name and contents
@@ -316,6 +329,50 @@ platform_key = "linux-specific"
 
         let result = load_variable_file(&file_path);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_load_variables_reports_a_malformed_file() {
+        // A malformed variable file used to be dropped silently: the
+        // variable simply went missing and templates rendered with an
+        // empty value, with no diagnostic anywhere.
+        let temp = TempDir::new().unwrap();
+        let guisu_dir = temp.path();
+        let vars_dir = guisu_dir.join("variables");
+        fs::create_dir_all(&vars_dir).unwrap();
+
+        fs::write(vars_dir.join("good.toml"), "name = 'ok'").unwrap();
+        fs::write(vars_dir.join("broken.toml"), "invalid toml [[[").unwrap();
+
+        let result = load_variables(guisu_dir, "linux");
+
+        assert!(
+            result.is_err(),
+            "a malformed variable file must be reported, not dropped"
+        );
+        let message = result.unwrap_err().to_string();
+        assert!(
+            message.contains("broken.toml"),
+            "the error must name the offending file: {message}"
+        );
+    }
+
+    #[test]
+    fn test_load_variables_reports_a_malformed_platform_file() {
+        let temp = TempDir::new().unwrap();
+        let guisu_dir = temp.path();
+        let vars_dir = guisu_dir.join("variables");
+        let linux_dir = vars_dir.join("linux");
+        fs::create_dir_all(&linux_dir).unwrap();
+
+        fs::write(linux_dir.join("broken.toml"), "invalid toml [[[").unwrap();
+
+        let result = load_variables(guisu_dir, "linux");
+
+        assert!(
+            result.is_err(),
+            "a malformed platform variable file must be reported"
+        );
     }
 
     #[test]

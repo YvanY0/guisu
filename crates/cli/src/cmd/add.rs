@@ -171,7 +171,10 @@ fn add_file(params: &AddParams, file_path: &Path) -> Result<(guisu_core::path::R
     })?;
 
     // Check if it's a directory
-    let metadata = fs::metadata(file_abs.as_path())
+    // `symlink_metadata`, not `metadata`: the latter follows the link and
+    // would report the type of the link target, so a symlink would be
+    // added as a copy of its target instead of as a symlink.
+    let metadata = fs::symlink_metadata(file_abs.as_path())
         .with_context(|| format!("Failed to read metadata: {}", file_path.display()))?;
 
     let count = if metadata.is_dir() {
@@ -1560,6 +1563,59 @@ mod tests {
         assert!(
             msg.contains("guisu add --force"),
             "expected --force guidance, got: {msg}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_add_symlink_is_added_as_a_symlink() {
+        // The type check used `fs::metadata`, which follows the link, so
+        // the symlink branch was dead code: the link was added as a copy
+        // of its target's content instead of as a symlink.
+        let temp = TempDir::new().expect("Failed to create temp dir");
+        let temp_canon = std::fs::canonicalize(temp.path()).expect("Failed to canonicalize");
+
+        let source_dir = temp_canon.join("src");
+        let dest_dir = temp_canon.join("dst");
+        std::fs::create_dir_all(&source_dir).expect("Failed to create source dir");
+        std::fs::create_dir_all(&dest_dir).expect("Failed to create dest dir");
+        let dotfiles_dir = source_dir.join("home");
+        std::fs::create_dir_all(&dotfiles_dir).expect("Failed to create home dir");
+
+        // A file the symlink points at, and the symlink itself.
+        let target = dest_dir.join("target.txt");
+        std::fs::write(&target, b"target content").expect("Failed to write target");
+        let link = dest_dir.join("link.txt");
+        std::os::unix::fs::symlink(&target, &link).expect("Failed to create symlink");
+
+        let config = test_config();
+        let db_path = temp.path().join("test.db");
+        let mut context = crate::common::RuntimeContext::new_with_db_path(
+            config,
+            &source_dir,
+            &dest_dir,
+            &db_path,
+        )
+        .expect("Failed to create test RuntimeContext");
+
+        let cmd = AddCommand {
+            files: vec![link.clone()],
+            template: false,
+            autotemplate: false,
+            encrypt: false,
+            create: false,
+            force: false,
+            secrets: SecretsMode::Warning,
+        };
+
+        cmd.execute(&mut context).expect("add should succeed");
+
+        let added = dotfiles_dir.join("link.txt");
+        let metadata =
+            std::fs::symlink_metadata(&added).expect("the symlink was not added to source");
+        assert!(
+            metadata.file_type().is_symlink(),
+            "the added entry must be a symlink, not a copy of the target"
         );
     }
 }

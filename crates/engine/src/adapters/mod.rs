@@ -17,17 +17,20 @@ use ::guisu_template::TemplateEngine;
 ///
 /// # Arguments
 ///
-/// * `identity` - Age identity for decryption
+/// * `identities` - Age identities for decryption. Every identity is tried, so
+///   a user with several key files can decrypt with any of them. An empty
+///   list makes the decryptor report `Error::NoIdentity` instead of silently
+///   producing garbage.
 /// * `template_engine` - Template engine for rendering
 ///
 /// # Returns
 ///
 /// A `ContentProcessor` configured with `CryptoDecryptor` and `TemplateRenderer` adapters
 pub fn create_processor(
-    identity: Identity,
+    identities: Vec<Identity>,
     template_engine: TemplateEngine,
 ) -> ContentProcessor<CryptoDecryptorAdapter, TemplateRendererAdapter> {
-    let decryptor = CryptoDecryptorAdapter::new(identity);
+    let decryptor = CryptoDecryptorAdapter::new(identities);
     let renderer = TemplateRendererAdapter::new(template_engine);
     ContentProcessor::new(decryptor, renderer)
 }
@@ -47,7 +50,7 @@ mod tests {
         let identity = Identity::generate();
         let engine = TemplateEngine::new();
 
-        let processor = create_processor(identity, engine);
+        let processor = create_processor(vec![identity], engine);
 
         // Verify processor can be created successfully
         // The processor should be ready to use for processing files
@@ -58,7 +61,7 @@ mod tests {
     fn test_processor_with_plain_content() {
         let identity = Identity::generate();
         let engine = TemplateEngine::new();
-        let processor = create_processor(identity, engine);
+        let processor = create_processor(vec![identity], engine);
 
         let content = b"plain text content";
         let attrs = FileAttributes::new(); // Plain file with no special attributes
@@ -75,7 +78,7 @@ mod tests {
     fn test_processor_with_template() {
         let identity = Identity::generate();
         let engine = TemplateEngine::new();
-        let processor = create_processor(identity, engine);
+        let processor = create_processor(vec![identity], engine);
 
         let content = b"Hello, {{ name }}!";
         let attrs = FileAttributes {
@@ -97,7 +100,7 @@ mod tests {
     fn test_processor_with_encrypted_content() {
         let identity = Identity::generate();
         let engine = TemplateEngine::new();
-        let processor = create_processor(identity.clone(), engine);
+        let processor = create_processor(vec![identity.clone()], engine);
 
         let plaintext = b"secret message";
         let recipient = identity.to_public();
@@ -120,7 +123,7 @@ mod tests {
     fn test_processor_with_encrypted_template() {
         let identity = Identity::generate();
         let engine = TemplateEngine::new();
-        let processor = create_processor(identity.clone(), engine);
+        let processor = create_processor(vec![identity.clone()], engine);
 
         // Encrypt a template
         let template = "Hello, {{ name }}!";
@@ -153,7 +156,7 @@ mod tests {
 
         let identity = Identity::generate();
         let engine = TemplateEngine::new();
-        let processor = create_processor(identity, engine);
+        let processor = create_processor(vec![identity], engine);
 
         let attrs = FileAttributes::new(); // Plain file
         let template_context = json!({});
@@ -170,7 +173,7 @@ mod tests {
     fn test_processor_with_multiple_flags() {
         let identity = Identity::generate();
         let engine = TemplateEngine::new();
-        let processor = create_processor(identity.clone(), engine);
+        let processor = create_processor(vec![identity.clone()], engine);
 
         // Create template content
         let template = "User: {{ user }}\nRole: {{ role }}";

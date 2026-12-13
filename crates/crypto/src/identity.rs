@@ -56,6 +56,19 @@ impl FromStr for Identity {
     }
 }
 
+impl fmt::Debug for Identity {
+    /// Prints the *public* key, never the private one.
+    ///
+    /// `Display` deliberately exposes the secret (that is how identity
+    /// files are written), so `Debug` must not: it is what ends up in
+    /// `unwrap` messages, test output and error context.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Identity")
+            .field(&self.to_public().to_string())
+            .finish()
+    }
+}
+
 impl fmt::Display for Identity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

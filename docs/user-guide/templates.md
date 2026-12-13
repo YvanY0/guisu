@@ -80,6 +80,10 @@ individual fields override, the rest of the object is preserved — so you can
 override one key per platform without re-listing the others. Config `[variables]`
 keys are flat (not wrapped) and override file variables of the same name.
 
+A variable file that cannot be parsed stops the run with an error naming the
+file. It is not skipped: a silently dropped file would render templates with
+missing values and leave no trace of the mistake.
+
 ## Templated configuration
 
 A `.guisu.toml.j2` is itself rendered with the same context before being parsed. This lets you vary configuration per machine without committing a per-machine file. Note: the config crate does not depend on the template crate — the CLI layer renders `.guisu.toml.j2` and caches the result (keyed by template hash) in the state DB to avoid re-rendering on every run.

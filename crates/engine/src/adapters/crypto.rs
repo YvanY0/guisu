@@ -5,21 +5,26 @@ use guisu_core::{Error, Result};
 use guisu_crypto::Identity;
 
 /// Adapter that wraps crypto functions to implement `engine::content::Decryptor`
+///
+/// Holds every configured identity, not just one: `guisu_crypto::decrypt`
+/// tries each identity in turn, so a user with several key files can decrypt
+/// with any of them. When the list is empty the adapter reports
+/// [`Error::NoIdentity`] instead of decrypting with a throwaway key.
 pub struct CryptoDecryptorAdapter {
-    identity: Identity,
+    identities: Vec<Identity>,
 }
 
 impl CryptoDecryptorAdapter {
-    /// Create a new crypto adapter with the given identity
+    /// Create a new crypto adapter with the given identities
     #[must_use]
-    pub fn new(identity: Identity) -> Self {
-        Self { identity }
+    pub fn new(identities: Vec<Identity>) -> Self {
+        Self { identities }
     }
 
-    /// Get a reference to the identity
+    /// Get the identities backing this adapter
     #[must_use]
-    pub fn identity(&self) -> &Identity {
-        &self.identity
+    pub fn identities(&self) -> &[Identity] {
+        &self.identities
     }
 }
 
@@ -27,18 +32,18 @@ impl Decryptor for CryptoDecryptorAdapter {
     type Error = Error;
 
     fn decrypt(&self, encrypted: &[u8]) -> Result<Vec<u8>> {
-        guisu_crypto::decrypt(encrypted, std::slice::from_ref(&self.identity))
+        guisu_crypto::decrypt(encrypted, &self.identities)
     }
 
     fn decrypt_inline(&self, text: &str) -> Result<String> {
-        guisu_crypto::decrypt_inline(text, std::slice::from_ref(&self.identity))
+        guisu_crypto::decrypt_inline(text, &self.identities)
     }
 }
 
 impl Clone for CryptoDecryptorAdapter {
     fn clone(&self) -> Self {
         Self {
-            identity: self.identity.clone(),
+            identities: self.identities.clone(),
         }
     }
 }
@@ -53,16 +58,47 @@ mod tests {
     #[test]
     fn test_crypto_adapter_new() {
         let identity = Identity::generate();
-        let adapter = CryptoDecryptorAdapter::new(identity.clone());
+        let adapter = CryptoDecryptorAdapter::new(vec![identity.clone()]);
 
         // Verify identity is stored correctly
-        assert_eq!(adapter.identity().to_string(), identity.to_string());
+        assert_eq!(adapter.identities()[0].to_string(), identity.to_string());
+    }
+
+    #[test]
+    fn test_decrypt_without_any_identity_reports_no_identity() {
+        // An empty identity list must not silently produce garbage: the
+        // caller has to learn that no key is available.
+        let adapter = CryptoDecryptorAdapter::new(Vec::new());
+
+        let result = adapter.decrypt(b"not encrypted data");
+
+        assert!(
+            matches!(result, Err(guisu_core::Error::NoIdentity)),
+            "Expected NoIdentity, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn test_decrypt_uses_any_configured_identity() {
+        // The second identity is the one that can decrypt. The adapter must
+        // try every configured identity, not only the first.
+        let first = Identity::generate();
+        let second = Identity::generate();
+
+        let plaintext = b"secret message";
+        let recipient = second.to_public();
+        let encrypted = encrypt(plaintext, &[recipient]).expect("Encryption failed");
+
+        let adapter = CryptoDecryptorAdapter::new(vec![first, second]);
+        let decrypted = adapter.decrypt(&encrypted).expect("Decryption failed");
+
+        assert_eq!(decrypted, plaintext);
     }
 
     #[test]
     fn test_decrypt_success() {
         let identity = Identity::generate();
-        let adapter = CryptoDecryptorAdapter::new(identity.clone());
+        let adapter = CryptoDecryptorAdapter::new(vec![identity.clone()]);
 
         let plaintext = b"secret message";
         let recipient = identity.to_public();
@@ -76,7 +112,7 @@ mod tests {
     #[test]
     fn test_decrypt_invalid_data() {
         let identity = Identity::generate();
-        let adapter = CryptoDecryptorAdapter::new(identity);
+        let adapter = CryptoDecryptorAdapter::new(vec![identity]);
 
         // Try to decrypt invalid data
         let invalid_data = b"not encrypted data";
@@ -88,7 +124,7 @@ mod tests {
     #[test]
     fn test_decrypt_inline_success() {
         let identity = Identity::generate();
-        let adapter = CryptoDecryptorAdapter::new(identity.clone());
+        let adapter = CryptoDecryptorAdapter::new(vec![identity.clone()]);
 
         let plaintext = "secret password";
         let recipient = identity.to_public();
@@ -107,7 +143,7 @@ mod tests {
     #[test]
     fn test_decrypt_inline_plain_text() {
         let identity = Identity::generate();
-        let adapter = CryptoDecryptorAdapter::new(identity);
+        let adapter = CryptoDecryptorAdapter::new(vec![identity]);
 
         // Try to decrypt plain text (not encrypted)
         let plain_text = "not encrypted";
@@ -119,13 +155,13 @@ mod tests {
     #[test]
     fn test_clone() {
         let identity = Identity::generate();
-        let adapter1 = CryptoDecryptorAdapter::new(identity.clone());
+        let adapter1 = CryptoDecryptorAdapter::new(vec![identity.clone()]);
         let adapter2 = adapter1.clone();
 
-        // Verify both adapters share the same identity Arc
+        // Verify both adapters share the same identity
         assert_eq!(
-            adapter1.identity().to_string(),
-            adapter2.identity().to_string()
+            adapter1.identities()[0].to_string(),
+            adapter2.identities()[0].to_string()
         );
 
         // Test that both can decrypt
@@ -152,7 +188,7 @@ mod tests {
         let encrypted = encrypt(plaintext, &[recipient1]).expect("Encryption failed");
 
         // Try to decrypt with identity2
-        let adapter = CryptoDecryptorAdapter::new(identity2);
+        let adapter = CryptoDecryptorAdapter::new(vec![identity2]);
         let result = adapter.decrypt(&encrypted);
 
         assert!(result.is_err(), "Should fail to decrypt with wrong key");
@@ -161,7 +197,7 @@ mod tests {
     #[test]
     fn test_error_conversion() {
         let identity = Identity::generate();
-        let adapter = CryptoDecryptorAdapter::new(identity);
+        let adapter = CryptoDecryptorAdapter::new(vec![identity]);
 
         // Trigger an error and verify it converts correctly
         let result = adapter.decrypt(b"invalid");

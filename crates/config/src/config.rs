@@ -797,23 +797,37 @@ impl Config {
     /// present. Otherwise returns the default identity in the config directory.
     #[must_use]
     pub fn age_identity_paths(&self) -> Vec<PathBuf> {
-        let mut identity_paths = Vec::new();
+        self.age_identity_path_entries()
+            .into_iter()
+            .map(|(path, _required)| path)
+            .collect()
+    }
+
+    /// Identity file paths in effect, paired with whether the user asked for them.
+    ///
+    /// A path that comes from the default location (`~/.config/guisu/key.txt`)
+    /// is *optional*: most users never touch age, and the file legitimately
+    /// may not exist. A path the user wrote in `[age]` is *required*: they
+    /// named that file, so its absence is a configuration mistake rather
+    /// than a signal that this user does not use age.
+    fn age_identity_path_entries(&self) -> Vec<(PathBuf, bool)> {
+        let mut entries: Vec<(PathBuf, bool)> = Vec::new();
 
         if let Some(ref identity) = self.age.identity {
-            identity_paths.push(identity.clone());
+            entries.push((identity.clone(), true));
         }
 
         if let Some(ref identities) = self.age.identities {
-            identity_paths.extend(identities.clone());
+            entries.extend(identities.iter().map(|path| (path.clone(), true)));
         }
 
-        if identity_paths.is_empty()
+        if entries.is_empty()
             && let Some(default_path) = crate::dirs::default_age_identity()
         {
-            identity_paths.push(default_path);
+            entries.push((default_path, false));
         }
 
-        identity_paths
+        entries
     }
 
     /// Load all age identities from configuration
@@ -825,8 +839,11 @@ impl Config {
     ///
     /// # Returns
     ///
-    /// - `Ok(Vec<Identity>)` - All loaded identities from all effective identity files
-    /// - `Err(_)` - If no identity path can be determined or loading fails
+    /// - `Ok(Vec<Identity>)` - All loaded identities from all effective identity
+    ///   files. An empty vector means "no identity is available", which is the
+    ///   normal state for a user who never uses age.
+    /// - `Err(_)` - If no identity path can be determined, or a *required*
+    ///   identity file is missing or unreadable
     ///
     /// # Examples
     ///
@@ -847,11 +864,14 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// Returns error if no identity path can be determined or loading fails
+    /// Returns error if no identity path can be determined, or if an identity
+    /// file the user explicitly configured is missing or cannot be loaded.
+    ///
+    /// The default identity location (`~/.config/guisu/key.txt`) is optional:
+    /// when it does not exist the result is an empty vector rather than an
+    /// error, because most users never use age.
     pub fn age_identities(&self) -> Result<Vec<guisu_crypto::Identity>> {
-        use guisu_crypto::load_identities;
-
-        let identity_paths = self.age_identity_paths();
+        let identity_paths = self.age_identity_path_entries();
 
         if identity_paths.is_empty() {
             return Err(guisu_core::Error::InvalidConfig {
@@ -863,16 +883,33 @@ impl Config {
             });
         }
 
+        Self::load_identities_from(&identity_paths)
+    }
+
+    /// Load identities from `(path, required)` pairs.
+    ///
+    /// A `required` path is one the user named in `[age]`: if it is missing
+    /// that is a configuration error. An optional path is the default
+    /// location, which most users never create; a missing optional path is
+    /// skipped rather than reported.
+    fn load_identities_from(entries: &[(PathBuf, bool)]) -> Result<Vec<guisu_crypto::Identity>> {
+        use guisu_crypto::load_identities;
+
         let mut all_identities = Vec::new();
 
-        for identity_path in identity_paths {
+        for (identity_path, required) in entries {
             if !identity_path.exists() {
-                return Err(guisu_core::Error::IdentityNotFound {
-                    path: identity_path.display().to_string(),
-                });
+                if *required {
+                    return Err(guisu_core::Error::IdentityNotFound {
+                        path: identity_path.display().to_string(),
+                    });
+                }
+                // Optional default location and the file is not there:
+                // this user simply does not use age.
+                continue;
             }
 
-            let identities = load_identities(&identity_path).map_err(|e| {
+            let identities = load_identities(identity_path).map_err(|e| {
                 e.context(format!(
                     "failed to load identity from {}",
                     identity_path.display()
@@ -887,12 +924,6 @@ impl Config {
             }
 
             all_identities.extend(identities);
-        }
-
-        if all_identities.is_empty() {
-            return Err(guisu_core::Error::InvalidConfig {
-                message: "no identities loaded from configured files".to_string(),
-            });
         }
 
         Ok(all_identities)
@@ -1631,5 +1662,77 @@ identity = "./key.txt"
         assert_eq!(loaded.ignore.darwin, config.ignore.darwin);
         assert_eq!(loaded.bitwarden.provider, config.bitwarden.provider);
         assert_eq!(loaded.variables.len(), 2);
+    }
+
+    // ----- age identity loading ------------------------------------------
+
+    #[test]
+    fn test_age_identities_missing_explicit_identity_is_an_error() {
+        // The user named this file, so its absence is a mistake worth
+        // reporting rather than a silent "this user does not use age".
+        let mut config = Config::default();
+        config.age.identity = Some(PathBuf::from("/nonexistent/guisu-test-key.txt"));
+
+        // `Identity` has no `Debug` impl (it holds a private key), so match
+        // on the error instead of formatting the `Result`.
+        match config.age_identities() {
+            Err(guisu_core::Error::IdentityNotFound { .. }) => {}
+            Err(other) => panic!("Expected IdentityNotFound, got {other}"),
+            Ok(_) => panic!("Expected IdentityNotFound, got Ok"),
+        }
+    }
+
+    #[test]
+    fn test_age_identities_missing_optional_identity_is_empty() {
+        // The default location is optional: most users never create it.
+        let identities = Config::load_identities_from(&[(
+            PathBuf::from("/nonexistent/guisu-test-key.txt"),
+            false,
+        )])
+        .expect("optional missing identity should not be an error");
+
+        assert!(identities.is_empty(), "expected no identities");
+    }
+
+    #[test]
+    fn test_age_identity_path_entries_marks_configured_paths_required() {
+        let mut config = Config::default();
+        config.age.identities = Some(vec![
+            PathBuf::from("/tmp/a.txt"),
+            PathBuf::from("/tmp/b.txt"),
+        ]);
+
+        let entries = config.age_identity_path_entries();
+
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|(_, required)| *required));
+    }
+
+    #[test]
+    fn test_age_identity_path_entries_default_is_optional() {
+        let config = Config::default();
+
+        let entries = config.age_identity_path_entries();
+
+        // The default location is used only when nothing is configured, and
+        // it is never "required".
+        assert!(entries.iter().all(|(_, required)| !*required));
+    }
+
+    #[test]
+    fn test_age_identities_loads_a_real_identity_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let identity_path = temp_dir.path().join("key.txt");
+        let identity = guisu_crypto::Identity::generate();
+        guisu_crypto::identity::IdentityFile::save(&identity_path, std::slice::from_ref(&identity))
+            .unwrap();
+
+        let mut config = Config::default();
+        config.age.identity = Some(identity_path);
+
+        let identities = config.age_identities().expect("identity should load");
+
+        assert_eq!(identities.len(), 1);
+        assert_eq!(identities[0].to_string(), identity.to_string());
     }
 }

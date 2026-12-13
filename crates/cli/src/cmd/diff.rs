@@ -149,7 +149,7 @@ fn build_diff_target_state(
         let target_path = source_entry.target_path();
 
         // Skip if file is ignored
-        if ignore_matcher.is_ignored(target_path.as_path(), None) {
+        if ignore_matcher.is_ignored(target_path.as_path(), source_entry.is_directory()) {
             continue;
         }
 
@@ -451,7 +451,7 @@ fn run_impl(
     }
 
     // Load age identities for decryption
-    let identities = Arc::new(config.age_identities().unwrap_or_default());
+    let identities = Arc::new(crate::common::load_age_identities(config));
 
     // Track if we've already shown a decryption error message
     let shown_decryption_error = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -472,10 +472,7 @@ fn run_impl(
     let template_engine = crate::create_template_engine(source_dir, &identities, config);
 
     // Create content processor with real decryptor and renderer
-    let identity = identities
-        .first()
-        .map_or_else(guisu_crypto::Identity::generate, std::clone::Clone::clone);
-    let decryptor = CryptoDecryptorAdapter::new(identity);
+    let decryptor = CryptoDecryptorAdapter::new(identities.as_ref().clone());
     let renderer = TemplateRendererAdapter::new(template_engine);
     let processor = ContentProcessor::new(decryptor, renderer);
 

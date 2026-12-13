@@ -5,7 +5,9 @@ use std::fmt;
 use std::str::FromStr;
 
 /// A post-quantum recipient for age encryption.
-#[derive(Clone)]
+///
+/// A recipient is a public key, so it is safe to print.
+#[derive(Clone, Debug)]
 pub enum Recipient {
     /// Post-quantum age recipient.
     Pq(pq::Recipient),

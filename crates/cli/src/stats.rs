@@ -98,7 +98,17 @@ impl ApplyStats {
 
     /// Print apply summary. The `writer` parameter lets tests capture
     /// output without touching global state; production passes stdout.
-    pub fn print_summary<W: std::io::Write>(&self, writer: &mut W, dry_run: bool) {
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the writer fails. Writing to a closed pipe
+    /// (`guisu apply | head -1`) is a normal thing for a user to do, and
+    /// must not panic.
+    pub fn print_summary<W: std::io::Write>(
+        &self,
+        writer: &mut W,
+        dry_run: bool,
+    ) -> std::io::Result<()> {
         use owo_colors::OwoColorize;
 
         let total = self.total();
@@ -112,10 +122,8 @@ impl ApplyStats {
                 "{} {} would be applied",
                 "●".bright_green(),
                 total.to_string().bright_white().bold()
-            )
-            .expect("writing to in-memory buffer cannot fail");
-            self.print_breakdown(writer);
-            return;
+            )?;
+            return self.print_breakdown(writer);
         }
 
         if failed > 0 {
@@ -126,23 +134,25 @@ impl ApplyStats {
                 total.to_string().bright_green().bold(),
                 "●".bright_red(),
                 failed.to_string().bright_red().bold(),
-            )
-            .expect("writing to in-memory buffer cannot fail");
+            )?;
         } else {
             writeln!(
                 writer,
                 "{} {} applied",
                 "●".bright_green(),
                 total.to_string().bright_green().bold()
-            )
-            .expect("writing to in-memory buffer cannot fail");
+            )?;
         }
-        self.print_breakdown(writer);
+        self.print_breakdown(writer)
     }
 
     /// Print the breakdown line. Suppressed when only files were processed
     /// (already covered by the headline number).
-    fn print_breakdown<W: std::io::Write>(&self, writer: &mut W) {
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the writer fails.
+    fn print_breakdown<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
         use owo_colors::OwoColorize;
 
         let directories = self.directories();
@@ -150,7 +160,7 @@ impl ApplyStats {
         let files = self.files();
         let removed = self.removed();
         if directories == 0 && symlinks == 0 && removed == 0 {
-            return;
+            return Ok(());
         }
         let mut parts = Vec::new();
         if files > 0 {
@@ -166,7 +176,6 @@ impl ApplyStats {
             parts.push(format!("{removed} removed"));
         }
         writeln!(writer, "  {}", parts.join(", ").dimmed())
-            .expect("writing to in-memory buffer cannot fail");
     }
 }
 
@@ -413,7 +422,9 @@ mod tests {
     fn test_apply_stats_dry_run_prints_zero_headline() {
         let stats = ApplyStats::new();
         let mut buf: Vec<u8> = Vec::new();
-        stats.print_summary(&mut buf, /* dry_run */ true);
+        stats
+            .print_summary(&mut buf, /* dry_run */ true)
+            .expect("print_summary must succeed on a Vec<u8>");
         let out = String::from_utf8(buf).expect("print_summary must write UTF-8");
         let stripped = strip_ansi(&out);
         assert!(
@@ -434,13 +445,49 @@ mod tests {
         assert_eq!(stats.symlinks(), 1);
         assert_eq!(stats.total(), 4, "total drives the headline in summary");
         let mut buf: Vec<u8> = Vec::new();
-        stats.print_summary(&mut buf, /* dry_run */ true);
+        stats
+            .print_summary(&mut buf, /* dry_run */ true)
+            .expect("print_summary must succeed on a Vec<u8>");
         let out = String::from_utf8(buf).expect("print_summary must write UTF-8");
         let stripped = strip_ansi(&out);
         assert!(
             stripped.contains("4 would be applied"),
             "dry-run summary must surface the total in the headline, got: {stripped:?}"
         );
+    }
+
+    /// A writer that fails must produce an error, not a panic.
+    ///
+    /// `guisu apply | head -1` closes the pipe early. The old code called
+    /// `.expect("writing to in-memory buffer cannot fail")`, which turned
+    /// that into a panic with a message that was actively wrong.
+    #[test]
+    fn test_apply_stats_print_summary_reports_a_failing_writer() {
+        struct FailingWriter;
+
+        impl std::io::Write for FailingWriter {
+            fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "closed pipe",
+                ))
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let stats = ApplyStats::new();
+        stats.inc_files();
+
+        let result = stats.print_summary(&mut FailingWriter, /* dry_run */ false);
+
+        assert!(
+            result.is_err(),
+            "a failing writer must be reported, not panicked on"
+        );
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::BrokenPipe);
     }
 
     /// Strip ANSI CSI escapes so color-aware assertions stay TTY-independent.

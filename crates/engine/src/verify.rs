@@ -122,15 +122,18 @@ pub fn matches_dest(
 ///
 /// - If the content is not valid UTF-8, returns it unchanged (binary file).
 /// - If no `age:` prefix is present, returns the original content.
-/// - If no identities are available, returns the original content.
 /// - On decrypt failure, behaviour depends on `fail_on_decrypt_error`.
 ///
 /// # Errors
 ///
-/// Returns an error only when `fail_on_decrypt_error` is `true` and the
-/// decryption call itself fails. Non-UTF-8 content, missing `age:` prefix,
-/// and empty identity lists are all short-circuited and do **not** produce
-/// errors.
+/// Returns an error when `fail_on_decrypt_error` is `true` and the content
+/// could not be decrypted — either because the decryption call failed, or
+/// because no identity was available at all. Non-UTF-8 content and content
+/// without an `age:` prefix are short-circuited and never produce errors.
+///
+/// An empty identity list is an error rather than a pass-through: writing
+/// the `age:` ciphertext into the destination would deploy a file the
+/// consuming application cannot read, while reporting success.
 pub fn decrypt_inline_age_values(
     content: &[u8],
     identities: &[guisu_crypto::Identity],
@@ -145,7 +148,24 @@ pub fn decrypt_inline_age_values(
     }
 
     if identities.is_empty() {
-        return Ok(content.to_vec());
+        if !fail_on_decrypt_error {
+            tracing::warn!(
+                "No age identity available; inline age: values are left encrypted. \
+                 Generate one with: guisu age generate"
+            );
+            return Ok(content.to_vec());
+        }
+        return Err(guisu_core::Error::InlineDecryption {
+            message: "No age identity available to decrypt inline age: values.\n\
+                      \n\
+                      To fix this:\n\
+                      1. Generate an identity:  guisu age generate\n\
+                      2. Or point guisu at an existing one in .guisu.toml:\n\
+                      \n\
+                      [age]\n\
+                      identity = \"~/.config/guisu/key.txt\""
+                .to_string(),
+        });
     }
 
     match guisu_crypto::decrypt_file_content(content_str, identities) {

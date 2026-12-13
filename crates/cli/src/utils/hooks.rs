@@ -36,8 +36,7 @@ impl HookBodies {
     /// source directory.
     pub fn new(source_dir: &Path, config: &Config) -> Result<Self> {
         // Load age identities for encryption support in templates.
-        let identities =
-            std::sync::Arc::new(config.age_identities().unwrap_or_else(|_| Vec::new()));
+        let identities = std::sync::Arc::new(crate::common::load_age_identities(config));
 
         // Engine with template directory + bitwarden provider support.
         let engine = crate::create_template_engine(source_dir, &identities, config);

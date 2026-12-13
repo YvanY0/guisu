@@ -10,7 +10,7 @@ Foundation types shared by every other crate. The only non-`std` dependencies ar
 | --- | --- |
 | `path.rs` | `AbsPath`, `RelPath` — newtype wrappers around `PathBuf` that cannot be mixed at compile time. |
 | `platform.rs` | `Platform { os, arch }` and the `CURRENT_PLATFORM` constant. |
-| `traits.rs` | Shared traits: `AsAbsPath`, `AsRelPath`. |
+| `traits.rs` | Shared traits: `TemplateRenderer`. |
 | `error.rs` | `Error` enum with the variants every crate needs. |
 
 ```rust

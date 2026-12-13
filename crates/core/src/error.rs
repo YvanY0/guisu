@@ -151,7 +151,7 @@ pub enum Error {
          recipient = \"age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p\"\n\
          \n\
          2. Or generate a recipient from your identity:\n\
-            guisu age generate --show-recipient"
+            guisu age show"
     )]
     NoRecipients,
 
@@ -221,7 +221,7 @@ pub enum Error {
          Expected format: age1pq... (post-quantum age recipient)\n\
          \n\
          To fix this:\n\
-         1. Get recipient from identity:  guisu age generate --show-recipient\n\
+         1. Get recipient from identity:  guisu age show\n\
          2. Or from public key file:      cat ~/.config/guisu/key.txt.pub\n\
          3. Check the recipient string carefully"
     )]
@@ -252,7 +252,7 @@ pub enum Error {
          \n\
          To fix this:\n\
          1. Check the encrypted file:   cat <file>\n\
-         2. Verify identity is loaded:  guisu doctor\n\
+         2. Verify identity is loaded:  guisu age show\n\
          3. Check file format is valid"
     )]
     DecryptionFailed {
