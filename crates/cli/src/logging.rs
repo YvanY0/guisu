@@ -25,6 +25,10 @@ use tracing_subscriber::{EnvFilter, Layer, fmt, layer::SubscriberExt, util::Subs
 /// - The hardcoded "debug" filter string is invalid for file logging
 ///
 /// These panics should never happen as the filter strings are validated at compile time.
+#[expect(
+    clippy::expect_used,
+    reason = "the filter strings are compile-time constants"
+)]
 pub fn init(verbose: bool, log_file: Option<&Path>) -> Result<()> {
     // Determine log level based on verbose flag
     let level = if verbose { "debug" } else { "info" };

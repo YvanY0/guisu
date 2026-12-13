@@ -252,7 +252,7 @@ fn enhance_template_error(error_msg: &str, template_source: &str) -> String {
     let cleaned_msg = if let Some(pos) = error_msg.find(" (in ") {
         error_msg[..pos].to_string()
     } else {
-        error_msg.to_string()
+        error_msg.to_owned()
     };
 
     // Try to extract line number from error message
@@ -285,7 +285,7 @@ fn enhance_template_error(error_msg: &str, template_source: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use guisu_crypto::{Identity, IdentityFile, encrypt};
     use tempfile::TempDir;

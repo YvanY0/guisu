@@ -1,6 +1,6 @@
 //! Integration tests for the diff command.
 
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use assert_cmd::Command;
 use pretty_assertions::assert_eq;

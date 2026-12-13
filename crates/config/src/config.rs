@@ -151,7 +151,7 @@ pub struct BitwardenConfig {
 }
 
 fn default_bitwarden_provider() -> String {
-    "bw".to_string()
+    "bw".to_owned()
 }
 
 impl Default for BitwardenConfig {
@@ -186,7 +186,7 @@ pub struct UiConfig {
 }
 
 fn default_diff_format() -> String {
-    "unified".to_string()
+    "unified".to_owned()
 }
 
 fn default_context_lines() -> usize {
@@ -526,8 +526,7 @@ impl Config {
                 return Err(guisu_core::Error::InvalidConfig {
                     message: "found .guisu.toml.j2 template but .guisu.toml is missing. \
                              Template rendering should be handled by CLI layer. \
-                             This is likely a bug - please use Config::load_with_variables() instead."
-                        .to_string(),
+                             This is likely a bug - please use Config::load_with_variables() instead.".to_owned(),
                 });
             }
 
@@ -879,7 +878,7 @@ impl Config {
                           Add to your .guisu.toml: \
                           [age] identity = \"~/.config/guisu/key.txt\". \
                           Generate age key with: guisu age generate"
-                    .to_string(),
+                    .to_owned(),
             });
         }
 
@@ -918,7 +917,7 @@ impl Config {
 
             if identities.is_empty() {
                 return Err(guisu_core::Error::InvalidIdentity {
-                    reason: "no identities found in file".to_string(),
+                    reason: "no identities found in file".to_owned(),
                     path: identity_path.display().to_string(),
                 });
             }
@@ -983,7 +982,7 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use std::fs;
     use tempfile::TempDir;
@@ -1279,7 +1278,7 @@ name = "Test User"
         config.general.root_entry = PathBuf::from("dotfiles");
         config
             .variables
-            .insert("test".to_string(), serde_json::json!("value"));
+            .insert("test".to_owned(), serde_json::json!("value"));
 
         // Save
         config.save(&config_path).unwrap();
@@ -1323,7 +1322,7 @@ name = "Test User"
     #[test]
     fn test_editor_command_no_args() {
         let mut config = Config::default();
-        config.general.editor = Some("vim".to_string());
+        config.general.editor = Some("vim".to_owned());
 
         let cmd = config.editor_command().unwrap();
         assert_eq!(cmd, vec!["vim"]);
@@ -1332,8 +1331,8 @@ name = "Test User"
     #[test]
     fn test_editor_command_with_args() {
         let mut config = Config::default();
-        config.general.editor = Some("code".to_string());
-        config.general.editor_args = vec!["--wait".to_string(), "--new-window".to_string()];
+        config.general.editor = Some("code".to_owned());
+        config.general.editor_args = vec!["--wait".to_owned(), "--new-window".to_owned()];
 
         let cmd = config.editor_command().unwrap();
         assert_eq!(cmd, vec!["code", "--wait", "--new-window"]);
@@ -1342,10 +1341,10 @@ name = "Test User"
     #[test]
     fn test_platform_ignore_patterns() {
         let mut config = Config::default();
-        config.ignore.global = vec!["*.tmp".to_string()];
-        config.ignore.darwin = vec![".DS_Store".to_string()];
-        config.ignore.linux = vec!["*.swp".to_string()];
-        config.ignore.windows = vec!["Thumbs.db".to_string()];
+        config.ignore.global = vec!["*.tmp".to_owned()];
+        config.ignore.darwin = vec![".DS_Store".to_owned()];
+        config.ignore.linux = vec!["*.swp".to_owned()];
+        config.ignore.windows = vec!["Thumbs.db".to_owned()];
 
         let (global, platform) = config.platform_ignore_patterns();
 
@@ -1528,7 +1527,7 @@ identity = "./key.txt"
         config.general.dst_dir = Some(PathBuf::from("/dst"));
         config
             .variables
-            .insert("key".to_string(), serde_json::json!("value"));
+            .insert("key".to_owned(), serde_json::json!("value"));
 
         assert_eq!(config.general.src_dir, Some(PathBuf::from("/src")));
         assert_eq!(config.general.dst_dir, Some(PathBuf::from("/dst")));
@@ -1627,24 +1626,24 @@ identity = "./key.txt"
         config.general.color = false;
         config.general.progress = true;
         config.general.root_entry = PathBuf::from("files");
-        config.general.editor = Some("nvim".to_string());
-        config.general.editor_args = vec!["-u".to_string(), "NONE".to_string()];
+        config.general.editor = Some("nvim".to_owned());
+        config.general.editor_args = vec!["-u".to_owned(), "NONE".to_owned()];
 
         config.ui.icons = IconMode::Always;
-        config.ui.diff_format = "split".to_string();
+        config.ui.diff_format = "split".to_owned();
         config.ui.context_lines = 5;
 
-        config.ignore.global = vec!["*.log".to_string()];
-        config.ignore.darwin = vec![".DS_Store".to_string()];
+        config.ignore.global = vec!["*.log".to_owned()];
+        config.ignore.darwin = vec![".DS_Store".to_owned()];
 
         config
             .variables
-            .insert("name".to_string(), serde_json::json!("test"));
+            .insert("name".to_owned(), serde_json::json!("test"));
         config
             .variables
-            .insert("email".to_string(), serde_json::json!("test@example.com"));
+            .insert("email".to_owned(), serde_json::json!("test@example.com"));
 
-        config.bitwarden.provider = "rbw".to_string();
+        config.bitwarden.provider = "rbw".to_owned();
 
         // Save and reload
         config.save(&config_path).unwrap();

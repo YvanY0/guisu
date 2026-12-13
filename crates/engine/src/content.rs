@@ -80,7 +80,7 @@ impl Decryptor for NoOpDecryptor {
 
     fn decrypt_inline(&self, text: &str) -> Result<String, Self::Error> {
         // Return text as-is
-        Ok(text.to_string())
+        Ok(text.to_owned())
     }
 }
 
@@ -92,13 +92,13 @@ impl TemplateRenderer for NoOpRenderer {
 
     fn render(&self, template: &str, _context: &serde_json::Value) -> Result<String, Self::Error> {
         // Return template as-is
-        Ok(template.to_string())
+        Ok(template.to_owned())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     #[test]

@@ -5,6 +5,7 @@
 //! - Regex cache with LRU eviction
 //! - String allocation patterns
 #![allow(missing_docs)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use guisu_template::{TemplateContext, TemplateEngine};
@@ -111,8 +112,8 @@ fn bench_template_rendering(c: &mut Criterion) {
     group.bench_function("simple_variables", |b| {
         let template = "Hello {{ name }}, you are {{ age }} years old!";
         let mut vars = IndexMap::new();
-        vars.insert("name".to_string(), json!("Alice"));
-        vars.insert("age".to_string(), json!(30));
+        vars.insert("name".to_owned(), json!("Alice"));
+        vars.insert("age".to_owned(), json!(30));
         let ctx = TemplateContext::new().with_variables(vars);
         b.iter(|| {
             engine
@@ -126,8 +127,8 @@ fn bench_template_rendering(c: &mut Criterion) {
     group.bench_function("with_filters", |b| {
         let template = "{{ name | trim | upper }}: {{ email | trim }}";
         let mut vars = IndexMap::new();
-        vars.insert("name".to_string(), json!("  alice  "));
-        vars.insert("email".to_string(), json!("alice@example.com  "));
+        vars.insert("name".to_owned(), json!("  alice  "));
+        vars.insert("email".to_owned(), json!("alice@example.com  "));
         let ctx = TemplateContext::new().with_variables(vars);
         b.iter(|| {
             std::hint::black_box(
@@ -148,8 +149,8 @@ fn bench_template_rendering(c: &mut Criterion) {
             {% endif %}
         ";
         let mut vars = IndexMap::new();
-        vars.insert("enabled".to_string(), json!(true));
-        vars.insert("name".to_string(), json!("Alice"));
+        vars.insert("enabled".to_owned(), json!(true));
+        vars.insert("name".to_owned(), json!("Alice"));
         let ctx = TemplateContext::new().with_variables(vars);
         b.iter(|| {
             std::hint::black_box(
@@ -169,7 +170,7 @@ fn bench_template_rendering(c: &mut Criterion) {
         ";
         let mut vars = IndexMap::new();
         vars.insert(
-            "items".to_string(),
+            "items".to_owned(),
             json!(vec!["item1", "item2", "item3", "item4", "item5"]),
         );
         let ctx = TemplateContext::new().with_variables(vars);

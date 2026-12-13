@@ -22,6 +22,7 @@ documentation = "https://github.com/YvanY0/guisu"
 pedantic = { level = "deny", priority = -1 }
 correctness = { level = "deny", priority = -1 }
 unwrap_used = "deny"
+expect_used = "deny"
 todo = "warn"
 
 [workspace.lints.rust]

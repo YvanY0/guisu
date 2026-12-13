@@ -5,6 +5,8 @@
 //! - Target state building (template rendering + processing)
 //! - Destination state reading (file metadata queries)
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use tempfile::TempDir;
 

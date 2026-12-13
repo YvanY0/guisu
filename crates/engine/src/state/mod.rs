@@ -15,6 +15,7 @@ use crate::system::System;
 use guisu_core::path::{AbsPath, RelPath, SourceRelPath};
 use guisu_core::{Error, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
@@ -363,21 +364,15 @@ impl DestinationState {
     /// # Errors
     ///
     /// Returns an error if the file cannot be read from the filesystem (e.g., permission denied, I/O error)
-    ///
-    /// # Panics
-    ///
-    /// Panics if the cache entry cannot be retrieved after insertion (should never happen)
     pub fn read<S: System>(&mut self, path: &RelPath, system: &S) -> Result<&DestEntry> {
-        if !self.cache.contains_key(path) {
-            let abs_path = self.root.join(path);
-            let entry = Self::read_entry(path, &abs_path, system)?;
-            self.cache.insert(path.clone(), entry);
+        match self.cache.entry(path.clone()) {
+            Entry::Occupied(occupied) => Ok(occupied.into_mut()),
+            Entry::Vacant(vacant) => {
+                let abs_path = self.root.join(path);
+                let entry = Self::read_entry(path, &abs_path, system)?;
+                Ok(vacant.insert(entry))
+            }
         }
-
-        Ok(self
-            .cache
-            .get(path)
-            .expect("entry was just inserted into cache"))
     }
 
     /// Read the current state of a file without caching it.
@@ -972,7 +967,7 @@ impl Default for TargetState {
 
 #[cfg(test)]
 mod metadata_tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
 
@@ -1012,8 +1007,8 @@ files = ["~/.config/once.txt"]
     #[test]
     fn metadata_remove_add_and_iterate() {
         let mut m = Metadata::default();
-        m.remove.add("~/.cache/foo".to_string());
-        m.remove.add("~/.config/dead".to_string());
+        m.remove.add("~/.cache/foo".to_owned());
+        m.remove.add("~/.config/dead".to_owned());
 
         let collected: Vec<&str> = m.remove.iter().collect();
         assert!(collected.contains(&"~/.cache/foo"));

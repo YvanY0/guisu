@@ -18,6 +18,10 @@ use tracing::warn;
 const INLINE_PREFIX: &str = "age:";
 
 /// Cached regex pattern for matching inline encrypted values.
+#[expect(
+    clippy::expect_used,
+    reason = "the pattern is built from a compile-time constant, so it cannot fail to compile"
+)]
 static INLINE_PATTERN: LazyLock<regex::Regex> = LazyLock::new(|| {
     // Pattern matches age:base64 with greedy quantifier
     // Stops at non-base64 chars (including ':' which prevents matching into next age: prefix)
@@ -57,7 +61,7 @@ fn map_decrypt_error(e: age::DecryptError) -> Error {
 
         // Decryption failures
         age::DecryptError::DecryptionFailed => Error::DecryptionFailed {
-            reason: "Age decryption failed".to_string(),
+            reason: "Age decryption failed".to_owned(),
         },
         age::DecryptError::ExcessiveWork { required, target } => Error::DecryptionFailed {
             reason: format!(
@@ -66,10 +70,10 @@ fn map_decrypt_error(e: age::DecryptError) -> Error {
             ),
         },
         age::DecryptError::InvalidHeader => Error::DecryptionFailed {
-            reason: "Invalid age header".to_string(),
+            reason: "Invalid age header".to_owned(),
         },
         age::DecryptError::UnknownFormat => Error::DecryptionFailed {
-            reason: "Unknown age format (possibly from a newer version)".to_string(),
+            reason: "Unknown age format (possibly from a newer version)".to_owned(),
         },
 
         // I/O errors (pass through)
@@ -125,7 +129,7 @@ pub fn encrypt(data: &[u8], recipients: &[Recipient]) -> Result<Vec<u8>> {
         .collect();
 
     let encryptor = age::Encryptor::with_recipients(recipient_refs.into_iter())
-        .map_err(|_| Error::Age("Failed to create encryptor with recipients".to_string()))?;
+        .map_err(|_| Error::Age("Failed to create encryptor with recipients".to_owned()))?;
 
     let mut encrypted = Vec::new();
     let armor =
@@ -330,7 +334,7 @@ pub fn encrypt_inline(plaintext: &str, recipients: &[Recipient]) -> Result<Strin
         .collect();
 
     let encryptor = age::Encryptor::with_recipients(recipient_refs.into_iter())
-        .map_err(|_| Error::Age("Failed to create encryptor with recipients".to_string()))?;
+        .map_err(|_| Error::Age("Failed to create encryptor with recipients".to_owned()))?;
 
     let mut encrypted = Vec::new();
     let mut writer = encryptor.wrap_output(&mut encrypted).map_err(age_error)?;
@@ -604,7 +608,7 @@ pub fn encrypt_file_content(
 }
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     /// Helper to create a test identity

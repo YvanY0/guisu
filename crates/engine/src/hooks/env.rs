@@ -56,14 +56,14 @@ pub(crate) fn expand_env_vars<'a>(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use indexmap::IndexMap;
 
     fn env_with(vars: &[(&str, &str)]) -> IndexMap<String, String> {
         let mut map = IndexMap::new();
         for (k, v) in vars {
-            map.insert((*k).to_string(), (*v).to_string());
+            map.insert((*k).to_owned(), (*v).to_owned());
         }
         map
     }

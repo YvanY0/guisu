@@ -49,12 +49,12 @@ impl ConflictAction {
 
     fn label(self) -> String {
         match self {
-            Self::Diff => "Diff - show full differences".to_string(),
-            Self::Override => "Override - apply source changes".to_string(),
-            Self::Skip => "Skip - keep destination as-is".to_string(),
-            Self::AllSkip => "All Skip - keep all remaining files as-is".to_string(),
-            Self::AllOverride => "All Override - apply source for all remaining".to_string(),
-            Self::Quit => "Quit - exit apply operation".to_string(),
+            Self::Diff => "Diff - show full differences".to_owned(),
+            Self::Override => "Override - apply source changes".to_owned(),
+            Self::Skip => "Skip - keep destination as-is".to_owned(),
+            Self::AllSkip => "All Skip - keep all remaining files as-is".to_owned(),
+            Self::AllOverride => "All Override - apply source for all remaining".to_owned(),
+            Self::Quit => "Quit - exit apply operation".to_owned(),
         }
     }
 }
@@ -374,7 +374,7 @@ impl ConflictPrompt {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use crate::ui::preview::{PreviewLine, PreviewTag};
 
@@ -467,22 +467,22 @@ mod tests {
             lines: vec![
                 PreviewLine {
                     tag: PreviewTag::Context,
-                    content: "line1".to_string(),
+                    content: "line1".to_owned(),
                 },
                 PreviewLine {
                     tag: PreviewTag::Add,
-                    content: "line2".to_string(),
+                    content: "line2".to_owned(),
                 },
                 PreviewLine {
                     tag: PreviewTag::Remove,
-                    content: "line3".to_string(),
+                    content: "line3".to_owned(),
                 },
             ],
             truncated: false,
         };
 
         ConflictPrompt::new(
-            "test/file.txt".to_string(),
+            "test/file.txt".to_owned(),
             summary,
             preview,
             ChangeType::TrueConflict,
@@ -657,7 +657,7 @@ mod tests {
     fn test_conflict_prompt_with_different_change_types() {
         // Test LocalModification
         let prompt1 = ConflictPrompt::new(
-            "file1.txt".to_string(),
+            "file1.txt".to_owned(),
             ChangeSummary {
                 lines_added: 1,
                 lines_removed: 0,
@@ -666,7 +666,7 @@ mod tests {
             ChangePreview {
                 lines: vec![PreviewLine {
                     tag: PreviewTag::Add,
-                    content: "new line".to_string(),
+                    content: "new line".to_owned(),
                 }],
                 truncated: false,
             },
@@ -676,7 +676,7 @@ mod tests {
 
         // Test SourceUpdate
         let prompt2 = ConflictPrompt::new(
-            "file2.txt".to_string(),
+            "file2.txt".to_owned(),
             ChangeSummary {
                 lines_added: 1,
                 lines_removed: 0,
@@ -685,7 +685,7 @@ mod tests {
             ChangePreview {
                 lines: vec![PreviewLine {
                     tag: PreviewTag::Add,
-                    content: "new line".to_string(),
+                    content: "new line".to_owned(),
                 }],
                 truncated: false,
             },
@@ -695,7 +695,7 @@ mod tests {
 
         // Test TrueConflict
         let prompt3 = ConflictPrompt::new(
-            "file3.txt".to_string(),
+            "file3.txt".to_owned(),
             ChangeSummary {
                 lines_added: 1,
                 lines_removed: 0,
@@ -704,7 +704,7 @@ mod tests {
             ChangePreview {
                 lines: vec![PreviewLine {
                     tag: PreviewTag::Add,
-                    content: "new line".to_string(),
+                    content: "new line".to_owned(),
                 }],
                 truncated: false,
             },
@@ -727,7 +727,7 @@ mod tests {
         };
 
         let prompt = ConflictPrompt::new(
-            "empty.txt".to_string(),
+            "empty.txt".to_owned(),
             summary,
             preview,
             ChangeType::TrueConflict,
@@ -751,18 +751,18 @@ mod tests {
             lines: vec![
                 PreviewLine {
                     tag: PreviewTag::Add,
-                    content: "line1".to_string(),
+                    content: "line1".to_owned(),
                 },
                 PreviewLine {
                     tag: PreviewTag::Remove,
-                    content: "line2".to_string(),
+                    content: "line2".to_owned(),
                 },
             ],
             truncated: true,
         };
 
         let prompt = ConflictPrompt::new(
-            "large.txt".to_string(),
+            "large.txt".to_owned(),
             summary,
             preview,
             ChangeType::TrueConflict,

@@ -41,7 +41,7 @@ impl HookName {
     pub fn new(name: impl Into<String>) -> Result<Self> {
         let name = name.into();
         if name.is_empty() {
-            return Err(Error::HookConfig("Hook name cannot be empty".to_string()));
+            return Err(Error::HookConfig("Hook name cannot be empty".to_owned()));
         }
         Ok(Self(name))
     }
@@ -205,13 +205,13 @@ impl From<String> for HookScript {
 
 impl From<&str> for HookScript {
     fn from(s: &str) -> Self {
-        Self(s.to_string())
+        Self(s.to_owned())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     #[test]

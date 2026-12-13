@@ -464,7 +464,7 @@ fn display_script_file_content(
     let display_content = if is_template {
         render_template_or_show_error(content, source_dir, config)
     } else {
-        content.to_string()
+        content.to_owned()
     };
 
     println!("\n{}", "Script content:".bold());
@@ -644,7 +644,7 @@ pub fn handle_hooks_post(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use std::fs;
     use tempfile::TempDir;

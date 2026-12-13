@@ -5,6 +5,7 @@
 //! - Single entry saves
 //! - Database reads
 #![allow(missing_docs)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use guisu_engine::RedbPersistentState;

@@ -939,7 +939,7 @@ fn render_config_template(source_dir: &std::path::Path, template_content: &str) 
         path_to_string(source_dir),
         path_to_string(&working_tree),
         path_to_string(&dirs::home_dir().unwrap_or_default()),
-        "home".to_string(),
+        "home".to_owned(),
     );
 
     // Render the template
@@ -985,7 +985,7 @@ pub(crate) fn create_template_engine(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use crate::cmd::apply::ApplyCommand;
     use crate::load_config_with_template_support;

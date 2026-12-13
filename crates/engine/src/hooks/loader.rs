@@ -28,7 +28,7 @@ impl HookLoader {
     pub fn new(source_dir: &Path, platform: &str) -> Self {
         Self {
             hooks_dir: source_dir.join(".guisu/hooks"),
-            platform: platform.to_string(),
+            platform: platform.to_owned(),
         }
     }
 
@@ -184,7 +184,7 @@ impl HookLoader {
 
                     // File is executable - create hook
                     let hook = Hook {
-                        name: HookName::new(file_name.to_string())?,
+                        name: HookName::new(file_name.to_owned())?,
                         order: base_order,
                         platforms: vec![],
                         cmd: Some(path.to_string_lossy().to_string()),
@@ -471,7 +471,7 @@ fn inject_platform_subdir(script_path: &Path, platform: &str) -> Option<PathBuf>
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use std::fs;
     use tempfile::TempDir;
@@ -544,7 +544,7 @@ cmd = "echo test"
 
         assert_eq!(result.pre.len(), 1);
         assert_eq!(result.pre[0].name.as_str(), "test-hook");
-        assert_eq!(result.pre[0].cmd, Some("echo test".to_string()));
+        assert_eq!(result.pre[0].cmd, Some("echo test".to_owned()));
     }
 
     #[test]
@@ -773,7 +773,7 @@ script = "/usr/local/bin/some-script.sh"
         // Absolute path should remain unchanged
         assert_eq!(
             result.pre[0].script,
-            Some("/usr/local/bin/some-script.sh".to_string())
+            Some("/usr/local/bin/some-script.sh".to_owned())
         );
     }
 
@@ -854,7 +854,7 @@ script = "script.sh"
         assert_eq!(result.pre.len(), 1);
         assert_eq!(
             result.pre[0].script_content,
-            Some(script_content.to_string())
+            Some(script_content.to_owned())
         );
     }
 
@@ -966,7 +966,7 @@ platforms = ["darwin", "linux"]
         assert_eq!(result.pre.len(), 1);
         assert_eq!(
             result.pre[0].platforms,
-            vec!["darwin".to_string(), "linux".to_string()]
+            vec!["darwin".to_owned(), "linux".to_owned()]
         );
     }
 
@@ -990,7 +990,7 @@ VAR = "value"
         let result = loader.load().unwrap();
 
         assert_eq!(result.pre.len(), 1);
-        assert_eq!(result.pre[0].env.get("VAR"), Some(&"value".to_string()));
+        assert_eq!(result.pre[0].env.get("VAR"), Some(&"value".to_owned()));
     }
 
     #[test]

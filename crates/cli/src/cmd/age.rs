@@ -129,7 +129,7 @@ pub fn encrypt(
             io::stdout().flush()?;
             let mut input = String::new();
             io::stdin().read_line(&mut input)?;
-            input.trim().to_string()
+            input.trim().to_owned()
         }
     };
 
@@ -418,7 +418,7 @@ fn migrate_inline_file(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use guisu_crypto::encrypt_inline;
     use tempfile::TempDir;

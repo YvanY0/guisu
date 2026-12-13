@@ -29,7 +29,7 @@ impl BwsCli {
                  2. Create a Machine Account\n\
                  3. Generate an access token\n\
                  4. Set it: export BWS_ACCESS_TOKEN='your-token'"
-                    .to_string(),
+                    .to_owned(),
             ));
         }
         Ok(())
@@ -51,12 +51,12 @@ impl SecretProvider for BwsCli {
         if matches!(cmd, VaultCommand::GetAttachment { .. }) {
             return Err(Error::VaultInvalidArguments(
                 "bws does not support attachments; use {{ bitwardenSecrets(...) }} instead"
-                    .to_string(),
+                    .to_owned(),
             ));
         }
         let VaultCommand::GetItem { name } = cmd else {
             return Err(Error::VaultInvalidArguments(
-                "bws only supports GetItem".to_string(),
+                "bws only supports GetItem".to_owned(),
             ));
         };
 
@@ -72,12 +72,12 @@ impl SecretProvider for BwsCli {
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(Error::VaultExecutionFailed(stderr.trim().to_string()));
+            return Err(Error::VaultExecutionFailed(stderr.trim().to_owned()));
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         if stdout.trim().is_empty() {
-            return Err(Error::VaultParseError("Empty output".to_string()));
+            return Err(Error::VaultParseError("Empty output".to_owned()));
         }
 
         serde_json::from_str(&stdout).map_err(|e| Error::VaultParseError(e.to_string()))

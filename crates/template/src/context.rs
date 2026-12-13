@@ -287,7 +287,7 @@ impl SystemInfo {
         return "linux".to_string();
 
         #[cfg(target_os = "macos")]
-        return "darwin".to_string();
+        return "darwin".to_owned();
 
         #[cfg(target_os = "windows")]
         return "windows".to_string();
@@ -298,7 +298,7 @@ impl SystemInfo {
 
     fn detect_os_family() -> String {
         #[cfg(unix)]
-        return "unix".to_string();
+        return "unix".to_owned();
 
         #[cfg(windows)]
         return "windows".to_string();
@@ -308,20 +308,20 @@ impl SystemInfo {
     }
 
     fn detect_arch() -> String {
-        env::consts::ARCH.to_string()
+        env::consts::ARCH.to_owned()
     }
 
     fn detect_hostname() -> String {
         hostname::get()
             .ok()
             .and_then(|h| h.into_string().ok())
-            .unwrap_or_else(|| "unknown".to_string())
+            .unwrap_or_else(|| "unknown".to_owned())
     }
 
     fn detect_username() -> String {
         Env::system()
             .username()
-            .unwrap_or_else(|| "unknown".to_string())
+            .unwrap_or_else(|| "unknown".to_owned())
     }
 
     fn detect_uid() -> String {
@@ -369,7 +369,7 @@ impl SystemInfo {
 
     fn detect_home_dir() -> String {
         dirs::home_dir()
-            .and_then(|p| p.to_str().map(std::string::ToString::to_string))
+            .and_then(|p| p.to_str().map(str::to_owned))
             .unwrap_or_default()
     }
 
@@ -446,7 +446,7 @@ impl SystemInfo {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use serde_json::json;
 
@@ -470,8 +470,8 @@ mod tests {
     #[test]
     fn test_with_variables_owned() {
         let mut vars = IndexMap::new();
-        vars.insert("key1".to_string(), json!("value1"));
-        vars.insert("key2".to_string(), json!(42));
+        vars.insert("key1".to_owned(), json!("value1"));
+        vars.insert("key2".to_owned(), json!(42));
 
         let ctx = TemplateContext::new().with_variables(vars.clone());
 
@@ -482,7 +482,7 @@ mod tests {
     #[test]
     fn test_with_variables_ref() {
         let mut vars = IndexMap::new();
-        vars.insert("test".to_string(), json!("data"));
+        vars.insert("test".to_owned(), json!("data"));
 
         let ctx = TemplateContext::new().with_variables_ref(&vars);
 
@@ -495,8 +495,8 @@ mod tests {
     fn test_add_variable() {
         let mut ctx = TemplateContext::new();
 
-        ctx.add_variable("name".to_string(), json!("Alice"));
-        ctx.add_variable("age".to_string(), json!(30));
+        ctx.add_variable("name".to_owned(), json!("Alice"));
+        ctx.add_variable("age".to_owned(), json!(30));
 
         assert_eq!(ctx.variables.get("name"), Some(&json!("Alice")));
         assert_eq!(ctx.variables.get("age"), Some(&json!(30)));
@@ -505,10 +505,10 @@ mod tests {
     #[test]
     fn test_with_guisu_info() {
         let ctx = TemplateContext::new().with_guisu_info(
-            "/source".to_string(),
-            "/working".to_string(),
-            "/dest".to_string(),
-            "home".to_string(),
+            "/source".to_owned(),
+            "/working".to_owned(),
+            "/dest".to_owned(),
+            "home".to_owned(),
         );
 
         assert!(ctx.guisu.is_some());
@@ -525,21 +525,21 @@ mod tests {
         let config_info = crate::info::ConfigInfo {
             age: crate::info::AgeConfigInfo { derive: true },
             bitwarden: crate::info::BitwardenConfigInfo {
-                provider: "bw".to_string(),
+                provider: "bw".to_owned(),
             },
             ui: crate::info::UiConfigInfo {
-                icons: "auto".to_string(),
-                diff_format: "unified".to_string(),
+                icons: "auto".to_owned(),
+                diff_format: "unified".to_owned(),
                 context_lines: 3,
                 preview_lines: 20,
             },
         };
 
         let ctx = TemplateContext::new().with_guisu_info_and_config(
-            "/src".to_string(),
-            "/work".to_string(),
-            "/dst".to_string(),
-            "root".to_string(),
+            "/src".to_owned(),
+            "/work".to_owned(),
+            "/dst".to_owned(),
+            "root".to_owned(),
             config_info,
         );
 
@@ -729,14 +729,14 @@ mod tests {
         let ctx = TemplateContext::new()
             .with_variables({
                 let mut vars = IndexMap::new();
-                vars.insert("test".to_string(), json!("value"));
+                vars.insert("test".to_owned(), json!("value"));
                 vars
             })
             .with_guisu_info(
-                "/src".to_string(),
-                "/work".to_string(),
-                "/dst".to_string(),
-                "home".to_string(),
+                "/src".to_owned(),
+                "/work".to_owned(),
+                "/dst".to_owned(),
+                "home".to_owned(),
             );
 
         // Should be able to serialize
@@ -755,10 +755,10 @@ mod tests {
     #[test]
     fn test_guisu_info_serialization() {
         let guisu = GuisuInfo {
-            src_dir: "/source".to_string(),
-            working_tree: "/work".to_string(),
-            dst_dir: "/dest".to_string(),
-            root_entry: "home".to_string(),
+            src_dir: "/source".to_owned(),
+            working_tree: "/work".to_owned(),
+            dst_dir: "/dest".to_owned(),
+            root_entry: "home".to_owned(),
             config: None,
         };
 
@@ -824,10 +824,10 @@ platform_var = "platform_value"
         let mut config = guisu_config::Config::default();
         config
             .variables
-            .insert("shared".to_string(), json!("from_config"));
+            .insert("shared".to_owned(), json!("from_config"));
         config
             .variables
-            .insert("config_only".to_string(), json!("config_value"));
+            .insert("config_only".to_owned(), json!("config_value"));
 
         let ctx = TemplateContext::new()
             .with_loaded_variables(source_dir, &config)

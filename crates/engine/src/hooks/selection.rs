@@ -220,7 +220,7 @@ pub fn classify<S: BuildHasher>(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use crate::hooks::config::HookEnvVars;
     use crate::hooks::types::HookName;
@@ -229,7 +229,7 @@ mod tests {
         Hook {
             name: HookName::new(name).unwrap(),
             order: 10,
-            platforms: platforms.iter().map(|p| (*p).to_string()).collect(),
+            platforms: platforms.iter().map(|p| (*p).to_owned()).collect(),
             cmd: Some(format!("echo {name}")),
             script: None,
             script_content: None,
@@ -243,7 +243,7 @@ mod tests {
     fn bodies<'a>(pairs: &[(&'a str, &'a str)]) -> HashMap<&'a str, String> {
         pairs
             .iter()
-            .map(|(name, body)| (*name, (*body).to_string()))
+            .map(|(name, body)| (*name, (*body).to_owned()))
             .collect()
     }
 
@@ -265,7 +265,7 @@ mod tests {
         once.mode = HookMode::Once;
         assert!(will_run(&once, "linux", &once_executed));
 
-        once_executed.insert("once".to_string());
+        once_executed.insert("once".to_owned());
         assert!(!will_run(&once, "linux", &once_executed));
 
         let mac_only = hook("mac", &["darwin"]);
@@ -287,12 +287,12 @@ mod tests {
         assert!(metadata_changed(&base, &changed));
 
         let mut changed = base.clone();
-        changed.cmd = Some("echo different".to_string());
+        changed.cmd = Some("echo different".to_owned());
         assert!(metadata_changed(&base, &changed));
 
         // `script_content` is runtime-only and must not register.
         let mut with_content = base.clone();
-        with_content.script_content = Some("body".to_string());
+        with_content.script_content = Some("body".to_owned());
         assert!(!metadata_changed(&base, &with_content));
     }
 
@@ -435,7 +435,7 @@ mod tests {
             classify(&once, &once_state, &bodies(&[]), &bodies(&[])),
             HookLifecycle::Latent
         );
-        once_state.mark_executed_once("once".to_string());
+        once_state.mark_executed_once("once".to_owned());
         assert_eq!(
             classify(&once, &once_state, &bodies(&[]), &bodies(&[])),
             HookLifecycle::Steady
@@ -452,7 +452,7 @@ mod tests {
             classify(&onchange, &onchange_state, &bodies(&[]), &bodies(&[])),
             HookLifecycle::Latent
         );
-        onchange_state.update_onchange_hash("change".to_string(), [1; 32]);
+        onchange_state.update_onchange_hash("change".to_owned(), [1; 32]);
         assert_eq!(
             classify(&onchange, &onchange_state, &bodies(&[]), &bodies(&[])),
             HookLifecycle::Steady

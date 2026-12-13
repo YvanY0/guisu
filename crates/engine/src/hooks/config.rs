@@ -269,7 +269,7 @@ pub(crate) fn default_failfast() -> bool {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     #[test]
@@ -290,7 +290,7 @@ mod tests {
             name: HookName::new("test").unwrap(),
             order: 100,
             platforms: vec![],
-            cmd: Some("echo test".to_string()),
+            cmd: Some("echo test".to_owned()),
             script: None,
             script_content: None,
             env: IndexMap::new(),
@@ -322,7 +322,7 @@ mod tests {
             name: HookName::new(name).unwrap(),
             order: 100,
             platforms: vec![],
-            cmd: Some("echo test".to_string()),
+            cmd: Some("echo test".to_owned()),
             script: None,
             script_content: None,
             env: IndexMap::new(),
@@ -338,7 +338,7 @@ mod tests {
             name: HookName::new("test").unwrap(),
             order: 100,
             platforms: vec![],
-            cmd: Some("echo hello".to_string()),
+            cmd: Some("echo hello".to_owned()),
             script: None,
             script_content: None,
             env: IndexMap::new(),
@@ -357,7 +357,7 @@ mod tests {
             order: 100,
             platforms: vec![],
             cmd: None,
-            script: Some("script.sh".to_string()),
+            script: Some("script.sh".to_owned()),
             script_content: None,
             env: IndexMap::new(),
             failfast: true,
@@ -425,8 +425,8 @@ mod tests {
             name: HookName::new("test").unwrap(),
             order: 100,
             platforms: vec![],
-            cmd: Some("echo test".to_string()),
-            script: Some("script.sh".to_string()),
+            cmd: Some("echo test".to_owned()),
+            script: Some("script.sh".to_owned()),
             script_content: None,
             env: IndexMap::new(),
             failfast: true,
@@ -445,7 +445,7 @@ mod tests {
             name: HookName::new("test").unwrap(),
             order: 100,
             platforms: vec![],
-            cmd: Some("echo test".to_string()),
+            cmd: Some("echo test".to_owned()),
             script: None,
             script_content: None,
             env: IndexMap::new(),
@@ -464,7 +464,7 @@ mod tests {
             order: 100,
             platforms: vec![],
             cmd: None,
-            script: Some("script.sh".to_string()),
+            script: Some("script.sh".to_owned()),
             script_content: None,
             env: IndexMap::new(),
             failfast: true,
@@ -481,7 +481,7 @@ mod tests {
             name: HookName::new("test").unwrap(),
             order: 100,
             platforms: vec![],
-            cmd: Some("   ".to_string()),
+            cmd: Some("   ".to_owned()),
             script: None,
             script_content: None,
             env: IndexMap::new(),
@@ -507,7 +507,7 @@ mod tests {
             order: 100,
             platforms: vec![],
             cmd: None,
-            script: Some("   ".to_string()),
+            script: Some("   ".to_owned()),
             script_content: None,
             env: IndexMap::new(),
             failfast: true,
@@ -528,13 +528,13 @@ mod tests {
     #[test]
     fn test_hook_validate_empty_env_var_name() {
         let mut env = IndexMap::new();
-        env.insert(String::new(), "value".to_string());
+        env.insert(String::new(), "value".to_owned());
 
         let hook = Hook {
             name: HookName::new("test").unwrap(),
             order: 100,
             platforms: vec![],
-            cmd: Some("echo test".to_string()),
+            cmd: Some("echo test".to_owned()),
             script: None,
             script_content: None,
             env,
@@ -556,13 +556,13 @@ mod tests {
     #[test]
     fn test_hook_validate_invalid_env_var_name_start() {
         let mut env = IndexMap::new();
-        env.insert("123VAR".to_string(), "value".to_string());
+        env.insert("123VAR".to_owned(), "value".to_owned());
 
         let hook = Hook {
             name: HookName::new("test").unwrap(),
             order: 100,
             platforms: vec![],
-            cmd: Some("echo test".to_string()),
+            cmd: Some("echo test".to_owned()),
             script: None,
             script_content: None,
             env,
@@ -584,13 +584,13 @@ mod tests {
     #[test]
     fn test_hook_validate_invalid_env_var_name_chars() {
         let mut env = IndexMap::new();
-        env.insert("VAR-NAME".to_string(), "value".to_string());
+        env.insert("VAR-NAME".to_owned(), "value".to_owned());
 
         let hook = Hook {
             name: HookName::new("test").unwrap(),
             order: 100,
             platforms: vec![],
-            cmd: Some("echo test".to_string()),
+            cmd: Some("echo test".to_owned()),
             script: None,
             script_content: None,
             env,
@@ -612,16 +612,16 @@ mod tests {
     #[test]
     fn test_hook_validate_valid_env_var_names() {
         let mut env = IndexMap::new();
-        env.insert("VAR".to_string(), "value".to_string());
-        env.insert("VAR_NAME".to_string(), "value".to_string());
-        env.insert("_VAR".to_string(), "value".to_string());
-        env.insert("VAR123".to_string(), "value".to_string());
+        env.insert("VAR".to_owned(), "value".to_owned());
+        env.insert("VAR_NAME".to_owned(), "value".to_owned());
+        env.insert("_VAR".to_owned(), "value".to_owned());
+        env.insert("VAR123".to_owned(), "value".to_owned());
 
         let hook = Hook {
             name: HookName::new("test").unwrap(),
             order: 100,
             platforms: vec![],
-            cmd: Some("echo test".to_string()),
+            cmd: Some("echo test".to_owned()),
             script: None,
             script_content: None,
             env,
@@ -645,7 +645,7 @@ mod tests {
     #[test]
     fn test_hook_should_run_on_specific_platforms() {
         let mut hook = create_test_hook("test");
-        hook.platforms = vec!["darwin".to_string(), "linux".to_string()];
+        hook.platforms = vec!["darwin".to_owned(), "linux".to_owned()];
 
         assert!(hook.should_run_on("darwin"));
         assert!(hook.should_run_on("linux"));
@@ -712,13 +712,13 @@ mod tests {
         let hook = Hook {
             name: HookName::new("test").unwrap(),
             order: 100,
-            platforms: vec!["darwin".to_string()],
-            cmd: Some("echo test".to_string()),
+            platforms: vec!["darwin".to_owned()],
+            cmd: Some("echo test".to_owned()),
             script: None,
             script_content: None,
             env: {
                 let mut env = IndexMap::new();
-                env.insert("KEY".to_string(), "value".to_string());
+                env.insert("KEY".to_owned(), "value".to_owned());
                 env
             },
             failfast: true,
@@ -744,7 +744,7 @@ mode = "once"
 
         let hook: Hook = toml::from_str(toml).unwrap();
         assert_eq!(hook.name.as_str(), "test");
-        assert_eq!(hook.cmd, Some("echo hello".to_string()));
+        assert_eq!(hook.cmd, Some("echo hello".to_owned()));
         assert_eq!(hook.mode, HookMode::Once);
         assert_eq!(hook.order, 100); // default
         assert!(hook.failfast); // default
@@ -789,8 +789,8 @@ cmd = "echo post"
             order: 100,
             platforms: vec![],
             cmd: None,
-            script: Some("install.sh".to_string()),
-            script_content: Some("#!/bin/bash\necho installing".to_string()),
+            script: Some("install.sh".to_owned()),
+            script_content: Some("#!/bin/bash\necho installing".to_owned()),
             env: IndexMap::new(),
             failfast: true,
             mode: HookMode::Always,
@@ -804,21 +804,21 @@ cmd = "echo post"
         // But it should still exist in the struct
         assert_eq!(
             hook.script_content,
-            Some("#!/bin/bash\necho installing".to_string())
+            Some("#!/bin/bash\necho installing".to_owned())
         );
     }
 
     #[test]
     fn test_hook_complex_validation() {
         let mut env = IndexMap::new();
-        env.insert("VALID_VAR".to_string(), "value".to_string());
-        env.insert("_ANOTHER".to_string(), "value2".to_string());
+        env.insert("VALID_VAR".to_owned(), "value".to_owned());
+        env.insert("_ANOTHER".to_owned(), "value2".to_owned());
 
         let hook = Hook {
             name: HookName::new("test").unwrap(),
             order: 50,
-            platforms: vec!["darwin".to_string(), "linux".to_string()],
-            cmd: Some("echo 'complex command'".to_string()),
+            platforms: vec!["darwin".to_owned(), "linux".to_owned()],
+            cmd: Some("echo 'complex command'".to_owned()),
             script: None,
             script_content: None,
             env,

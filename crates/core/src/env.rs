@@ -76,7 +76,7 @@ impl Env {
     /// `get(key)` falling back to `default` when unset.
     #[must_use]
     pub fn var_or(&self, key: &str, default: &str) -> String {
-        self.get(key).unwrap_or_else(|| default.to_string())
+        self.get(key).unwrap_or_else(|| default.to_owned())
     }
 
     /// Iterate over `(key, value)` pairs from the process env, with

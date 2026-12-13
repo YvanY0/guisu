@@ -57,12 +57,12 @@ fn get_default_remote(repo: &Repository) -> Result<String> {
         && let Some(upstream_name) = upstream.name()?
         && let Some(remote_name) = upstream_name.split('/').nth(2)
     {
-        return Ok(remote_name.to_string());
+        return Ok(remote_name.to_owned());
     }
 
     let remotes = repo.remotes()?;
     if let Ok(Some(first_remote)) = remotes.get(0) {
-        Ok(first_remote.to_string())
+        Ok(first_remote.to_owned())
     } else {
         Err(anyhow!(
             "No remotes found. Make sure this repository has at least one remote."
@@ -83,13 +83,17 @@ fn get_upstream_refspec(repo: &Repository) -> Result<Option<String>> {
         if let Some(branch_part) = upstream_name.strip_prefix("refs/remotes/")
             && let Some((_remote, branch)) = branch_part.split_once('/')
         {
-            return Ok(Some(branch.to_string()));
+            return Ok(Some(branch.to_owned()));
         }
     }
     Ok(None)
 }
 
 /// Setup and perform fetch with progress bar
+#[expect(
+    clippy::expect_used,
+    reason = "the progress template and the in-memory git config are constants"
+)]
 fn setup_fetch_with_progress(repo: &Repository) -> Result<()> {
     let remote_name = get_default_remote(repo)?;
     let mut remote = repo.find_remote(&remote_name)?;
@@ -259,7 +263,7 @@ fn run_impl(context: &mut RuntimeContext, apply: bool, rebase: bool) -> Result<(
     let remote_url = repo
         .find_remote(&remote_name)
         .ok()
-        .and_then(|r| r.url().ok().map(str::to_string))
+        .and_then(|r| r.url().ok().map(str::to_owned))
         .unwrap_or_else(|| source_dir.display().to_string());
 
     info!("Updating repository from {}", remote_url);
@@ -318,7 +322,7 @@ fn perform_rebase(repo: &Repository, fetch_commit: &AnnotatedCommit) -> Result<(
     let branch_name = head
         .shorthand()
         .map_err(|e| anyhow!("Failed to get branch name: {e}"))?
-        .to_string();
+        .to_owned();
 
     debug!(branch = %branch_name, "Starting rebase");
 
@@ -373,7 +377,7 @@ fn count_new_commits(repo: &Repository, new_commit: &AnnotatedCommit) -> Result<
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use tempfile::TempDir;
 

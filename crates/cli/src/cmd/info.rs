@@ -135,28 +135,28 @@ fn gather_info(
 ) -> InfoData {
     debug!("Gathering system information");
 
-    let guisu_version = env!("CARGO_PKG_VERSION").to_string();
+    let guisu_version = env!("CARGO_PKG_VERSION").to_owned();
     let config_file_path = find_config_file(source_dir, config_file);
 
     let build_info = if all {
         Some(BuildInfo {
             rustc: option_env!("VERGEN_RUSTC_SEMVER")
                 .unwrap_or(env!("CARGO_PKG_RUST_VERSION"))
-                .to_string(),
+                .to_owned(),
             timestamp: option_env!("VERGEN_BUILD_TIMESTAMP").and_then(|s| {
                 s.parse::<jiff::Timestamp>().ok().map(|ts| {
                     let utc = ts.to_zoned_datetime(jiff::tz::TimeZone::UTC);
                     utc.strftime("%Y-%m-%d %H:%M:%S UTC").to_string()
                 })
             }),
-            git_sha: option_env!("VERGEN_GIT_SHA").map(str::to_string),
+            git_sha: option_env!("VERGEN_GIT_SHA").map(str::to_owned),
         })
     } else {
         None
     };
 
     let os = get_os_name();
-    let architecture = std::env::consts::ARCH.to_string();
+    let architecture = std::env::consts::ARCH.to_owned();
     let kernel = all.then(get_kernel_version);
 
     let git = get_git_info(source_dir, all);
@@ -171,11 +171,11 @@ fn gather_info(
                 path.file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or_else(|| path.to_str().unwrap_or(NOT_FOUND))
-                    .to_string()
+                    .to_owned()
             };
             (display, true)
         }
-        None => (NOT_FOUND.to_string(), false),
+        None => (NOT_FOUND.to_owned(), false),
     };
 
     InfoData {
@@ -235,18 +235,18 @@ fn get_git_info(source_dir: &Path, all: bool) -> GitInfo {
             let repository = repo
                 .find_remote("origin")
                 .ok()
-                .and_then(|remote| remote.url().ok().map(str::to_string));
+                .and_then(|remote| remote.url().ok().map(str::to_owned));
 
             let branch = repo
                 .head()
                 .ok()
-                .and_then(|head| head.shorthand().ok().map(str::to_string))
+                .and_then(|head| head.shorthand().ok().map(str::to_owned))
                 .or_else(|| {
                     let git_head = source_dir.join(".git").join("HEAD");
                     std::fs::read_to_string(git_head).ok().and_then(|content| {
                         content
                             .strip_prefix("ref: refs/heads/")
-                            .map(|s| s.trim().to_string())
+                            .map(|s| s.trim().to_owned())
                     })
                 });
 
@@ -280,7 +280,7 @@ fn get_git_info(source_dir: &Path, all: bool) -> GitInfo {
         }
         Err(_) => GitInfo {
             version: None,
-            repository: Some("local repository".to_string()),
+            repository: Some("local repository".to_owned()),
             branch: None,
             sha: None,
             dirty: false,
@@ -303,7 +303,7 @@ fn get_bitwarden_info(config: &Config, all: bool) -> BitwardenInfo {
                 .strip_prefix("rbw ")
                 .or_else(|| trimmed.strip_prefix("bw "))
                 .unwrap_or(trimmed);
-            all.then(|| cleaned.to_string())
+            all.then(|| cleaned.to_owned())
         });
 
     BitwardenInfo {
@@ -319,7 +319,7 @@ fn get_kernel_version() -> String {
         let info = rustix::system::uname();
         let release = info.release().to_string_lossy().to_string();
         if release.is_empty() {
-            "unknown".to_string()
+            "unknown".to_owned()
         } else {
             release
         }
@@ -666,7 +666,7 @@ fn display_json(info: &InfoData, config: &Config, all: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     // Tests for InfoCommand
@@ -721,39 +721,39 @@ mod tests {
     fn test_info_data_debug() {
         let info = InfoData {
             guisu: GuisuInfo {
-                version: "test".to_string(),
-                config: "/test/.guisu.toml".to_string(),
+                version: "test".to_owned(),
+                config: "/test/.guisu.toml".to_owned(),
                 config_exists: true,
                 editor: None,
             },
             build: Some(BuildInfo {
-                rustc: "1.70.0".to_string(),
-                timestamp: Some("2025-01-01".to_string()),
-                git_sha: Some("abc123".to_string()),
+                rustc: "1.70.0".to_owned(),
+                timestamp: Some("2025-01-01".to_owned()),
+                git_sha: Some("abc123".to_owned()),
             }),
             system: SystemInfo {
-                os: "Linux".to_string(),
-                architecture: "x86_64".to_string(),
-                kernel: Some("6.0.0".to_string()),
+                os: "Linux".to_owned(),
+                architecture: "x86_64".to_owned(),
+                kernel: Some("6.0.0".to_owned()),
             },
             git: GitInfo {
                 version: Some("builtin"),
-                repository: Some("repo".to_string()),
-                branch: Some("main".to_string()),
-                sha: Some("abc".to_string()),
+                repository: Some("repo".to_owned()),
+                branch: Some("main".to_owned()),
+                sha: Some("abc".to_owned()),
                 dirty: false,
             },
             age: AgeInfo {
-                identities: vec!["/path".to_string()],
+                identities: vec!["/path".to_owned()],
                 all_files_exist: true,
-                derive: "true".to_string(),
-                public_keys: vec!["key1".to_string()],
+                derive: "true".to_owned(),
+                public_keys: vec!["key1".to_owned()],
                 recipient_count: Some(3),
                 version: Some("1.0"),
             },
             bitwarden: BitwardenInfo {
-                provider: Some("bw".to_string()),
-                version: Some("1.0".to_string()),
+                provider: Some("bw".to_owned()),
+                version: Some("1.0".to_owned()),
             },
         };
 
@@ -766,15 +766,15 @@ mod tests {
     fn test_info_data_serialize() {
         let info = InfoData {
             guisu: GuisuInfo {
-                version: "test".to_string(),
-                config: "/config".to_string(),
+                version: "test".to_owned(),
+                config: "/config".to_owned(),
                 config_exists: true,
                 editor: None,
             },
             build: None,
             system: SystemInfo {
-                os: "Linux".to_string(),
-                architecture: "x86_64".to_string(),
+                os: "Linux".to_owned(),
+                architecture: "x86_64".to_owned(),
                 kernel: None,
             },
             git: GitInfo {
@@ -787,7 +787,7 @@ mod tests {
             age: AgeInfo {
                 identities: vec![],
                 all_files_exist: true,
-                derive: "false".to_string(),
+                derive: "false".to_owned(),
                 public_keys: vec![],
                 recipient_count: None,
                 version: None,
@@ -806,8 +806,8 @@ mod tests {
     #[test]
     fn test_guisu_info_debug() {
         let guisu = GuisuInfo {
-            version: "1.0.0".to_string(),
-            config: "/config/.guisu.toml".to_string(),
+            version: "1.0.0".to_owned(),
+            config: "/config/.guisu.toml".to_owned(),
             config_exists: true,
             editor: None,
         };
@@ -820,8 +820,8 @@ mod tests {
     #[test]
     fn test_guisu_info_serialize() {
         let guisu = GuisuInfo {
-            version: "1.0.0".to_string(),
-            config: "/config/.guisu.toml".to_string(),
+            version: "1.0.0".to_owned(),
+            config: "/config/.guisu.toml".to_owned(),
             config_exists: true,
             editor: None,
         };
@@ -834,9 +834,9 @@ mod tests {
     #[test]
     fn test_build_info_debug() {
         let build = BuildInfo {
-            rustc: "1.70.0".to_string(),
-            timestamp: Some("2025-01-01T00:00:00Z".to_string()),
-            git_sha: Some("abc123".to_string()),
+            rustc: "1.70.0".to_owned(),
+            timestamp: Some("2025-01-01T00:00:00Z".to_owned()),
+            git_sha: Some("abc123".to_owned()),
         };
 
         let debug_str = format!("{build:?}");
@@ -847,7 +847,7 @@ mod tests {
     #[test]
     fn test_build_info_serialize() {
         let build = BuildInfo {
-            rustc: "1.70.0".to_string(),
+            rustc: "1.70.0".to_owned(),
             timestamp: None,
             git_sha: None,
         };
@@ -859,9 +859,9 @@ mod tests {
     #[test]
     fn test_system_info_debug() {
         let system = SystemInfo {
-            os: "Linux".to_string(),
-            architecture: "x86_64".to_string(),
-            kernel: Some("6.0.0".to_string()),
+            os: "Linux".to_owned(),
+            architecture: "x86_64".to_owned(),
+            kernel: Some("6.0.0".to_owned()),
         };
 
         let debug_str = format!("{system:?}");
@@ -872,8 +872,8 @@ mod tests {
     #[test]
     fn test_system_info_serialize() {
         let system = SystemInfo {
-            os: "macOS".to_string(),
-            architecture: "aarch64".to_string(),
+            os: "macOS".to_owned(),
+            architecture: "aarch64".to_owned(),
             kernel: None,
         };
 
@@ -886,9 +886,9 @@ mod tests {
     fn test_git_info_debug() {
         let git = GitInfo {
             version: Some("builtin"),
-            repository: Some("repo".to_string()),
-            branch: Some("main".to_string()),
-            sha: Some("abc123".to_string()),
+            repository: Some("repo".to_owned()),
+            branch: Some("main".to_owned()),
+            sha: Some("abc123".to_owned()),
             dirty: false,
         };
 
@@ -914,10 +914,10 @@ mod tests {
     #[test]
     fn test_age_info_debug() {
         let age = AgeInfo {
-            identities: vec!["/path1".to_string(), "/path2".to_string()],
+            identities: vec!["/path1".to_owned(), "/path2".to_owned()],
             all_files_exist: true,
-            derive: "key".to_string(),
-            public_keys: vec!["age1pq...".to_string()],
+            derive: "key".to_owned(),
+            public_keys: vec!["age1pq...".to_owned()],
             recipient_count: Some(3),
             version: Some("1.0"),
         };
@@ -930,9 +930,9 @@ mod tests {
     #[test]
     fn test_age_info_serialize() {
         let age = AgeInfo {
-            identities: vec!["/identity".to_string()],
+            identities: vec!["/identity".to_owned()],
             all_files_exist: true,
-            derive: "false".to_string(),
+            derive: "false".to_owned(),
             public_keys: vec![],
             recipient_count: None,
             version: None,
@@ -945,8 +945,8 @@ mod tests {
     #[test]
     fn test_bitwarden_info_debug() {
         let bw = BitwardenInfo {
-            provider: Some("bw".to_string()),
-            version: Some("1.0.0".to_string()),
+            provider: Some("bw".to_owned()),
+            version: Some("1.0.0".to_owned()),
         };
 
         let debug_str = format!("{bw:?}");

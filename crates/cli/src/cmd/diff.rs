@@ -774,7 +774,7 @@ fn maybe_use_pager(output: &str, _config: &Config) -> Result<()> {
     let pager = Env::system().get("PAGER").unwrap_or_else(|| {
         #[cfg(unix)]
         {
-            "less -R".to_string()
+            "less -R".to_owned()
         }
         #[cfg(windows)]
         {
@@ -1170,7 +1170,7 @@ fn print_hooks_status(source_dir: &Path, config: &Config, db: &mut dyn Persisten
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     // Tests for DiffCommand structure

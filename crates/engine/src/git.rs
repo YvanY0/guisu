@@ -313,7 +313,7 @@ impl GitProvider for Git2Provider {
         let has_untracked_files = statuses.iter().any(|s| s.status().is_wt_new());
 
         let head = repo.head().map_err(git_err)?;
-        let branch = head.shorthand().map_err(git_err)?.to_string();
+        let branch = head.shorthand().map_err(git_err)?.to_owned();
 
         Ok(GitStatus {
             has_uncommitted_changes,
@@ -327,7 +327,7 @@ impl GitProvider for Git2Provider {
 
         let repo = Repository::open(repo_path).map_err(git_err)?;
         let head = repo.head().map_err(git_err)?;
-        let branch = head.shorthand().map_err(git_err)?.to_string();
+        let branch = head.shorthand().map_err(git_err)?.to_owned();
         Ok(branch)
     }
 }
@@ -407,7 +407,7 @@ pub fn find_working_tree(start_path: &Path) -> Option<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
 

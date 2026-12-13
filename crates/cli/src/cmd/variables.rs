@@ -130,10 +130,8 @@ fn run_impl(source_dir: &Path, config: &Config, json: bool, filter: VariableFilt
 
     // Collect guisu runtime variables (only if needed)
     let guisu_vars = if matches!(filter, VariableFilter::All | VariableFilter::BuiltinOnly) {
-        let dest_dir = dirs::home_dir().map_or_else(
-            || "/home/unknown".to_string(),
-            |p| crate::path_to_string(&p),
-        );
+        let dest_dir = dirs::home_dir()
+            .map_or_else(|| "/home/unknown".to_owned(), |p| crate::path_to_string(&p));
 
         // Get the full dotfiles directory (including rootEntry if configured)
         let dotfiles_dir = config.dotfiles_dir(source_dir);
@@ -194,61 +192,61 @@ fn run_impl(source_dir: &Path, config: &Config, json: bool, filter: VariableFilt
 fn collect_system_variables(system: &SystemVariables) -> Vec<(String, serde_json::Value)> {
     let mut vars = vec![
         (
-            "system.os".to_string(),
+            "system.os".to_owned(),
             serde_json::Value::String(system.os.clone()),
         ),
         (
-            "system.osFamily".to_string(),
+            "system.osFamily".to_owned(),
             serde_json::Value::String(system.os_family.clone()),
         ),
     ];
 
     if !system.distro.is_empty() {
         vars.push((
-            "system.distro".to_string(),
+            "system.distro".to_owned(),
             serde_json::Value::String(system.distro.clone()),
         ));
     }
     if !system.distro_id.is_empty() {
         vars.push((
-            "system.distroId".to_string(),
+            "system.distroId".to_owned(),
             serde_json::Value::String(system.distro_id.clone()),
         ));
     }
     if !system.distro_version.is_empty() {
         vars.push((
-            "system.distroVersion".to_string(),
+            "system.distroVersion".to_owned(),
             serde_json::Value::String(system.distro_version.clone()),
         ));
     }
 
     vars.extend_from_slice(&[
         (
-            "system.arch".to_string(),
+            "system.arch".to_owned(),
             serde_json::Value::String(system.arch.clone()),
         ),
         (
-            "system.hostname".to_string(),
+            "system.hostname".to_owned(),
             serde_json::Value::String(system.hostname.clone()),
         ),
         (
-            "system.username".to_string(),
+            "system.username".to_owned(),
             serde_json::Value::String(system.username.clone()),
         ),
         (
-            "system.uid".to_string(),
+            "system.uid".to_owned(),
             serde_json::Value::String(system.uid.clone()),
         ),
         (
-            "system.gid".to_string(),
+            "system.gid".to_owned(),
             serde_json::Value::String(system.gid.clone()),
         ),
         (
-            "system.group".to_string(),
+            "system.group".to_owned(),
             serde_json::Value::String(system.group.clone()),
         ),
         (
-            "system.homeDir".to_string(),
+            "system.homeDir".to_owned(),
             serde_json::Value::String(system.home_dir.clone()),
         ),
     ]);
@@ -260,22 +258,22 @@ fn collect_system_variables(system: &SystemVariables) -> Vec<(String, serde_json
 fn collect_guisu_variables(guisu: &GuisuVariables) -> Vec<(String, serde_json::Value)> {
     let mut vars = vec![
         (
-            "guisu.srcDir".to_string(),
+            "guisu.srcDir".to_owned(),
             serde_json::Value::String(guisu.src_dir.clone()),
         ),
         (
-            "guisu.workingTree".to_string(),
+            "guisu.workingTree".to_owned(),
             serde_json::Value::String(guisu.working_tree.clone()),
         ),
         (
-            "guisu.dstDir".to_string(),
+            "guisu.dstDir".to_owned(),
             serde_json::Value::String(guisu.dst_dir.clone()),
         ),
     ];
 
     if let Some(ref root_entry) = guisu.root_entry {
         vars.push((
-            "guisu.rootEntry".to_string(),
+            "guisu.rootEntry".to_owned(),
             serde_json::Value::String(root_entry.clone()),
         ));
     }
@@ -381,9 +379,9 @@ fn print_variable_aligned(key: &str, value: &serde_json::Value, width: usize) {
         serde_json::Value::String(s) => s.clone(),
         serde_json::Value::Number(n) => n.to_string(),
         serde_json::Value::Bool(b) => b.to_string(),
-        serde_json::Value::Null => "null".to_string(),
+        serde_json::Value::Null => "null".to_owned(),
         serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
-            serde_json::to_string(value).unwrap_or_else(|_| "...".to_string())
+            serde_json::to_string(value).unwrap_or_else(|_| "...".to_owned())
         }
     };
 
@@ -405,7 +403,7 @@ fn output_json(data: &VariableData) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use serde_json::json;
 
@@ -419,8 +417,8 @@ mod tests {
     #[test]
     fn test_flatten_json_map_simple() {
         let mut map = BTreeMap::new();
-        map.insert("name".to_string(), json!("John"));
-        map.insert("age".to_string(), json!(30));
+        map.insert("name".to_owned(), json!("John"));
+        map.insert("age".to_owned(), json!(30));
 
         let result = flatten_json_map(&map, "");
 
@@ -433,7 +431,7 @@ mod tests {
     fn test_flatten_json_map_nested() {
         let mut map = BTreeMap::new();
         map.insert(
-            "user".to_string(),
+            "user".to_owned(),
             json!({
                 "name": "Alice",
                 "email": "alice@example.com"
@@ -451,7 +449,7 @@ mod tests {
     fn test_flatten_json_map_deeply_nested() {
         let mut map = BTreeMap::new();
         map.insert(
-            "config".to_string(),
+            "config".to_owned(),
             json!({
                 "server": {
                     "host": "localhost",
@@ -474,8 +472,8 @@ mod tests {
     #[test]
     fn test_flatten_json_map_with_prefix() {
         let mut map = BTreeMap::new();
-        map.insert("name".to_string(), json!("Bob"));
-        map.insert("role".to_string(), json!("admin"));
+        map.insert("name".to_owned(), json!("Bob"));
+        map.insert("role".to_owned(), json!("admin"));
 
         let result = flatten_json_map(&map, "user");
 
@@ -487,11 +485,11 @@ mod tests {
     #[test]
     fn test_flatten_json_map_mixed_types() {
         let mut map = BTreeMap::new();
-        map.insert("string".to_string(), json!("text"));
-        map.insert("number".to_string(), json!(42));
-        map.insert("bool".to_string(), json!(true));
-        map.insert("null".to_string(), json!(null));
-        map.insert("array".to_string(), json!([1, 2, 3]));
+        map.insert("string".to_owned(), json!("text"));
+        map.insert("number".to_owned(), json!(42));
+        map.insert("bool".to_owned(), json!(true));
+        map.insert("null".to_owned(), json!(null));
+        map.insert("array".to_owned(), json!([1, 2, 3]));
 
         let result = flatten_json_map(&map, "");
 
@@ -507,9 +505,9 @@ mod tests {
     fn test_flatten_json_map_preserves_order() {
         let mut map = BTreeMap::new();
         // BTreeMap maintains sorted order
-        map.insert("zebra".to_string(), json!("last"));
-        map.insert("apple".to_string(), json!("first"));
-        map.insert("banana".to_string(), json!("second"));
+        map.insert("zebra".to_owned(), json!("last"));
+        map.insert("apple".to_owned(), json!("first"));
+        map.insert("banana".to_owned(), json!("second"));
 
         let result = flatten_json_map(&map, "");
 
@@ -521,8 +519,8 @@ mod tests {
     #[test]
     fn test_flatten_json_map_empty_nested_object() {
         let mut map = BTreeMap::new();
-        map.insert("empty".to_string(), json!({}));
-        map.insert("value".to_string(), json!("test"));
+        map.insert("empty".to_owned(), json!({}));
+        map.insert("value".to_owned(), json!("test"));
 
         let result = flatten_json_map(&map, "");
 
@@ -535,18 +533,18 @@ mod tests {
     #[test]
     fn test_system_variables_serialization() {
         let sys_vars = SystemVariables {
-            os: "darwin".to_string(),
-            os_family: "unix".to_string(),
+            os: "darwin".to_owned(),
+            os_family: "unix".to_owned(),
             distro: String::new(),
             distro_id: String::new(),
             distro_version: String::new(),
-            arch: "aarch64".to_string(),
-            hostname: "test-host".to_string(),
-            username: "testuser".to_string(),
-            uid: "1000".to_string(),
-            gid: "1000".to_string(),
-            group: "staff".to_string(),
-            home_dir: "/home/testuser".to_string(),
+            arch: "aarch64".to_owned(),
+            hostname: "test-host".to_owned(),
+            username: "testuser".to_owned(),
+            uid: "1000".to_owned(),
+            gid: "1000".to_owned(),
+            group: "staff".to_owned(),
+            home_dir: "/home/testuser".to_owned(),
         };
 
         let json = serde_json::to_value(&sys_vars).expect("Failed to serialize");
@@ -561,10 +559,10 @@ mod tests {
     #[test]
     fn test_guisu_variables_serialization() {
         let guisu_vars = GuisuVariables {
-            src_dir: "/path/to/src".to_string(),
-            working_tree: "/path/to/repo".to_string(),
-            dst_dir: "/home/user".to_string(),
-            root_entry: Some("home".to_string()),
+            src_dir: "/path/to/src".to_owned(),
+            working_tree: "/path/to/repo".to_owned(),
+            dst_dir: "/home/user".to_owned(),
+            root_entry: Some("home".to_owned()),
         };
 
         let json = serde_json::to_value(&guisu_vars).expect("Failed to serialize");
@@ -578,9 +576,9 @@ mod tests {
     #[test]
     fn test_guisu_variables_serialization_no_root_entry() {
         let guisu_vars = GuisuVariables {
-            src_dir: "/path/to/src".to_string(),
-            working_tree: "/path/to/repo".to_string(),
-            dst_dir: "/home/user".to_string(),
+            src_dir: "/path/to/src".to_owned(),
+            working_tree: "/path/to/repo".to_owned(),
+            dst_dir: "/home/user".to_owned(),
             root_entry: None,
         };
 
@@ -593,28 +591,28 @@ mod tests {
     #[test]
     fn test_variable_data_serialization_complete() {
         let mut vars = BTreeMap::new();
-        vars.insert("email".to_string(), json!("user@example.com"));
+        vars.insert("email".to_owned(), json!("user@example.com"));
 
         let data = VariableData {
             system: Some(SystemVariables {
-                os: "linux".to_string(),
-                os_family: "unix".to_string(),
-                distro: "Ubuntu".to_string(),
-                distro_id: "ubuntu".to_string(),
-                distro_version: "22.04".to_string(),
-                arch: "x86_64".to_string(),
-                hostname: "myhost".to_string(),
-                username: "myuser".to_string(),
-                uid: "1000".to_string(),
-                gid: "1000".to_string(),
-                group: "myuser".to_string(),
-                home_dir: "/home/myuser".to_string(),
+                os: "linux".to_owned(),
+                os_family: "unix".to_owned(),
+                distro: "Ubuntu".to_owned(),
+                distro_id: "ubuntu".to_owned(),
+                distro_version: "22.04".to_owned(),
+                arch: "x86_64".to_owned(),
+                hostname: "myhost".to_owned(),
+                username: "myuser".to_owned(),
+                uid: "1000".to_owned(),
+                gid: "1000".to_owned(),
+                group: "myuser".to_owned(),
+                home_dir: "/home/myuser".to_owned(),
             }),
             guisu: Some(GuisuVariables {
-                src_dir: "/src".to_string(),
-                working_tree: "/repo".to_string(),
-                dst_dir: "/home".to_string(),
-                root_entry: Some("home".to_string()),
+                src_dir: "/src".to_owned(),
+                working_tree: "/repo".to_owned(),
+                dst_dir: "/home".to_owned(),
+                root_entry: Some("home".to_owned()),
             }),
             variables: vars,
         };
@@ -629,7 +627,7 @@ mod tests {
     #[test]
     fn test_variable_data_serialization_user_only() {
         let mut vars = BTreeMap::new();
-        vars.insert("name".to_string(), json!("Test"));
+        vars.insert("name".to_owned(), json!("Test"));
 
         let data = VariableData {
             system: None,
@@ -649,7 +647,7 @@ mod tests {
     fn test_flatten_json_map_with_array_values() {
         let mut map = BTreeMap::new();
         map.insert(
-            "config".to_string(),
+            "config".to_owned(),
             json!({
                 "tags": ["dev", "prod"],
                 "ports": [8080, 8443]
@@ -667,7 +665,7 @@ mod tests {
     fn test_flatten_json_map_complex_nested_structure() {
         let mut map = BTreeMap::new();
         map.insert(
-            "app".to_string(),
+            "app".to_owned(),
             json!({
                 "name": "myapp",
                 "server": {

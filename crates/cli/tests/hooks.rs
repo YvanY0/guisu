@@ -4,7 +4,7 @@
 //! add a diagnostic on top of it. The command still fails, through the
 //! exit code.
 
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use assert_cmd::Command;
 use pretty_assertions::assert_eq;

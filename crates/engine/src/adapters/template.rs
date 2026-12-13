@@ -34,7 +34,7 @@ impl TemplateRenderer for TemplateRendererAdapter {
             map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
         } else {
             return Err(Error::TemplateContextConversion(
-                "Context must be a JSON object".to_string(),
+                "Context must be a JSON object".to_owned(),
             ));
         };
 
@@ -54,7 +54,7 @@ impl Clone for TemplateRendererAdapter {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use crate::content::TemplateRenderer;
     use serde_json::json;

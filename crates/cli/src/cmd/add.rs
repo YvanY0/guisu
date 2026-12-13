@@ -629,6 +629,10 @@ fn encrypt_content(content: &[u8], config: &Config) -> Result<Vec<u8>> {
 }
 
 /// Cached secret detection regex patterns
+#[expect(
+    clippy::expect_used,
+    reason = "the patterns are compile-time constants, so they cannot fail to compile"
+)]
 static SECRET_PATTERNS: std::sync::LazyLock<Vec<(regex::Regex, &'static str)>> =
     std::sync::LazyLock::new(|| {
         vec![
@@ -689,6 +693,10 @@ static SECRET_PATTERNS: std::sync::LazyLock<Vec<(regex::Regex, &'static str)>> =
     });
 
 /// Cached high-entropy pattern for token detection
+#[expect(
+    clippy::expect_used,
+    reason = "the pattern is a compile-time constant, so it cannot fail to compile"
+)]
 static HIGH_ENTROPY_PATTERN: std::sync::LazyLock<regex::Regex> =
     std::sync::LazyLock::new(|| regex::Regex::new(r"[A-Za-z0-9+/=]{32,}").expect("Valid regex"));
 
@@ -932,7 +940,7 @@ fn extract_variables(value: &serde_json::Value, prefix: &str) -> Vec<TemplateVar
             // Direct string value
             if !prefix.is_empty() => {
                 variables.push(TemplateVariable {
-                    path: prefix.to_string(),
+                    path: prefix.to_owned(),
                     value: s.clone(),
                 });
             }
@@ -980,7 +988,7 @@ fn check_file_exists_in_source(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use tempfile::TempDir;
 
@@ -993,26 +1001,26 @@ mod tests {
     fn test_config_with_vars() -> Config {
         let mut config = Config::default();
         config.variables.insert(
-            "email".to_string(),
-            serde_json::Value::String("user@example.com".to_string()),
+            "email".to_owned(),
+            serde_json::Value::String("user@example.com".to_owned()),
         );
         config.variables.insert(
-            "name".to_string(),
-            serde_json::Value::String("John Doe".to_string()),
+            "name".to_owned(),
+            serde_json::Value::String("John Doe".to_owned()),
         );
 
         // Nested variables
         let mut git_obj = indexmap::IndexMap::new();
         git_obj.insert(
-            "user".to_string(),
-            serde_json::Value::String("johndoe".to_string()),
+            "user".to_owned(),
+            serde_json::Value::String("johndoe".to_owned()),
         );
         git_obj.insert(
-            "repo".to_string(),
-            serde_json::Value::String("myproject".to_string()),
+            "repo".to_owned(),
+            serde_json::Value::String("myproject".to_owned()),
         );
         config.variables.insert(
-            "git".to_string(),
+            "git".to_owned(),
             serde_json::Value::Object(git_obj.into_iter().collect()),
         );
 
@@ -1177,7 +1185,7 @@ mod tests {
         let mut config = Config::default();
         config
             .variables
-            .insert("x".to_string(), serde_json::Value::String("ab".to_string()));
+            .insert("x".to_owned(), serde_json::Value::String("ab".to_owned()));
 
         let content = b"Value: ab";
 
@@ -1206,12 +1214,12 @@ mod tests {
     fn test_auto_template_content_overlapping_matches() {
         let mut config = Config::default();
         config.variables.insert(
-            "long".to_string(),
-            serde_json::Value::String("example.com".to_string()),
+            "long".to_owned(),
+            serde_json::Value::String("example.com".to_owned()),
         );
         config.variables.insert(
-            "short".to_string(),
-            serde_json::Value::String("example".to_string()),
+            "short".to_owned(),
+            serde_json::Value::String("example".to_owned()),
         );
 
         let content = b"Visit example.com";
@@ -1458,8 +1466,8 @@ mod tests {
     #[test]
     fn test_template_variable_struct() {
         let var = TemplateVariable {
-            path: "user.email".to_string(),
-            value: "test@example.com".to_string(),
+            path: "user.email".to_owned(),
+            value: "test@example.com".to_owned(),
         };
 
         assert_eq!(var.path, "user.email");

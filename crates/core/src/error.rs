@@ -531,12 +531,12 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     #[test]
     fn test_error_context() {
-        let base_error = Error::Message("base error".to_string());
+        let base_error = Error::Message("base error".to_owned());
         let error_with_context = base_error.context("additional context");
 
         let error_string = error_with_context.to_string();
@@ -546,7 +546,7 @@ mod tests {
 
     #[test]
     fn test_error_context_chain() {
-        let base_error = Error::Message("original".to_string());
+        let base_error = Error::Message("original".to_owned());
         let error = base_error.context("level 1").context("level 2");
 
         let error_string = error.to_string();

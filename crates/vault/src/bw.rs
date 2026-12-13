@@ -181,18 +181,16 @@ impl BwCli {
             let stderr = String::from_utf8_lossy(&output.stderr);
             if stderr.is_empty() {
                 return Err(Error::VaultAuthenticationRequired(
-                    "Failed to unlock. Wrong password?".to_string(),
+                    "Failed to unlock. Wrong password?".to_owned(),
                 ));
             }
-            return Err(Error::VaultAuthenticationRequired(
-                stderr.trim().to_string(),
-            ));
+            return Err(Error::VaultAuthenticationRequired(stderr.trim().to_owned()));
         }
 
-        let session_key = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let session_key = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         if session_key.is_empty() {
             return Err(Error::VaultAuthenticationRequired(
-                "Failed to get session key".to_string(),
+                "Failed to get session key".to_owned(),
             ));
         }
 
@@ -249,7 +247,7 @@ impl BwCli {
 
     fn parse_json(stdout: &str) -> Result<JsonValue> {
         if stdout.trim().is_empty() {
-            return Err(Error::VaultParseError("Empty output".to_string()));
+            return Err(Error::VaultParseError("Empty output".to_owned()));
         }
 
         serde_json::from_str(stdout).map_err(|e| Error::VaultParseError(e.to_string()))
@@ -364,23 +362,23 @@ impl RbwCli {
 
                     // Map snake_case to camelCase
                     if let Some(private_key) = data_obj.get("private_key") {
-                        ssh_key.insert("privateKey".to_string(), private_key.clone());
+                        ssh_key.insert("privateKey".to_owned(), private_key.clone());
                     }
 
                     if let Some(public_key) = data_obj.get("public_key") {
-                        ssh_key.insert("publicKey".to_string(), public_key.clone());
+                        ssh_key.insert("publicKey".to_owned(), public_key.clone());
                     }
 
                     // Also add fingerprint if available (not in bw, but useful)
                     if let Some(fingerprint) = data_obj.get("fingerprint") {
-                        ssh_key.insert("fingerprint".to_string(), fingerprint.clone());
+                        ssh_key.insert("fingerprint".to_owned(), fingerprint.clone());
                     }
 
-                    obj.insert("sshKey".to_string(), JsonValue::Object(ssh_key));
+                    obj.insert("sshKey".to_owned(), JsonValue::Object(ssh_key));
                 }
             } else {
                 // Login and other types: copy data to login
-                obj.insert("login".to_string(), data);
+                obj.insert("login".to_owned(), data);
             }
         }
     }
@@ -452,7 +450,7 @@ impl RbwCli {
     /// code can treat rbw output the same as bw output.
     fn parse_and_transform(stdout: &str) -> Result<JsonValue> {
         if stdout.trim().is_empty() {
-            return Err(Error::VaultParseError("Empty output from rbw".to_string()));
+            return Err(Error::VaultParseError("Empty output from rbw".to_owned()));
         }
 
         let mut json: JsonValue = serde_json::from_str(stdout)
@@ -480,7 +478,7 @@ impl SecretProvider for RbwCli {
         if matches!(cmd, VaultCommand::GetAttachment { .. }) {
             return Err(Error::VaultExecutionFailed(
                 "rbw does not support attachments; use bw for {{ bitwardenAttachment(...) }}"
-                    .to_string(),
+                    .to_owned(),
             ));
         }
         self.execute_rbw(cmd)

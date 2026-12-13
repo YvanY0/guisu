@@ -1,5 +1,7 @@
 //! Tests for the drift-detection primitives in `guisu_engine::verify`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use guisu_crypto::Identity;
 use guisu_engine::verify::decrypt_inline_age_values;
 

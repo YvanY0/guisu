@@ -112,14 +112,14 @@ where
                 .decryptor
                 .decrypt(&data)
                 .map_err(|e| Error::Decryption {
-                    path: path_for_errors.to_string(),
+                    path: path_for_errors.to_owned(),
                     source: Box::new(e),
                 })?;
         }
 
         if attrs.is_template {
             let text = String::from_utf8(data).map_err(|e| Error::InvalidUtf8 {
-                path: path_for_errors.to_string(),
+                path: path_for_errors.to_owned(),
                 source: e,
             })?;
 
@@ -127,7 +127,7 @@ where
                 self.renderer
                     .render(&text, context)
                     .map_err(|e| Error::TemplateRender {
-                        path: path_for_errors.to_string(),
+                        path: path_for_errors.to_owned(),
                         source: Box::new(e),
                     })?;
 
@@ -152,7 +152,7 @@ impl Default for NoOpProcessor {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use std::io::Write;
     use std::sync::{Arc, Mutex};
@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     fn test_process_template_file() {
-        let rendered = "rendered content".to_string();
+        let rendered = "rendered content".to_owned();
         let decryptor = NoOpDecryptor;
         let mock_renderer = MockRenderer::success(rendered.clone());
 
@@ -331,7 +331,7 @@ mod tests {
     #[test]
     fn test_process_encrypted_template() {
         let decrypted = b"{{ variable }}".to_vec();
-        let rendered = "rendered value".to_string();
+        let rendered = "rendered value".to_owned();
 
         let decryptor = MockDecryptor::success(decrypted.clone());
         let mock_renderer = MockRenderer::success(rendered.clone());
@@ -385,7 +385,7 @@ mod tests {
     #[test]
     fn test_rendering_called_only_when_template() {
         let decryptor = NoOpDecryptor;
-        let mock_renderer = MockRenderer::success("rendered".to_string());
+        let mock_renderer = MockRenderer::success("rendered".to_owned());
 
         let processor = ContentProcessor::new(decryptor, mock_renderer);
 
@@ -559,7 +559,7 @@ mod tests {
     #[test]
     fn test_combined_attributes() {
         let decrypted = b"{{ name }}".to_vec();
-        let rendered = "Alice".to_string();
+        let rendered = "Alice".to_owned();
 
         let decryptor = MockDecryptor::success(decrypted);
         let mock_renderer = MockRenderer::success(rendered.clone());

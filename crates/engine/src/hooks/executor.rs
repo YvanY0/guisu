@@ -11,6 +11,7 @@ use guisu_core::{Error, Result};
 use indexmap::IndexMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 /// Result tuple from hook execution: (`cached_hash`, `rendered_content`, `execution_result`)
 type HookExecutionResult = (Option<[u8; 32]>, Option<String>, Result<()>);
@@ -70,7 +71,7 @@ pub struct NoOpRenderer;
 
 impl TemplateRenderer for NoOpRenderer {
     fn render(&self, input: &str) -> Result<String> {
-        Ok(input.to_string())
+        Ok(input.to_owned())
     }
 }
 
@@ -82,6 +83,19 @@ where
     fn render(&self, input: &str) -> Result<String> {
         self(input)
     }
+}
+
+/// Lock a mutex, recovering from poisoning.
+///
+/// The locks in this module guard session state: which hooks have run,
+/// their content hashes, their rendered bodies. A panic somewhere else
+/// does not invalidate that state, and panicking here would turn one
+/// failed hook into a failed run — with a message about poisoning that
+/// says nothing about what actually went wrong.
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Hook execution runner with parallel execution support
@@ -175,10 +189,7 @@ where
     ///
     /// Panics if the mutex is poisoned (should never happen in normal operation)
     pub fn get_once_executed(&self) -> std::collections::HashSet<String> {
-        self.once_executed
-            .lock()
-            .expect("Once-executed mutex poisoned")
-            .clone()
+        lock_unpoisoned(&self.once_executed).clone()
     }
 
     /// Get the content hashes for hooks with mode=onchange from this session
@@ -189,10 +200,7 @@ where
     ///
     /// Panics if the mutex is poisoned (should never happen in normal operation)
     pub fn get_onchange_hashes(&self) -> std::collections::HashMap<String, [u8; 32]> {
-        self.onchange_hashes
-            .lock()
-            .expect("OnChange hashes mutex poisoned")
-            .clone()
+        lock_unpoisoned(&self.onchange_hashes).clone()
     }
 
     /// Get the script content used by hooks in this session, per hook name
@@ -203,10 +211,7 @@ where
     ///
     /// Panics if the mutex is poisoned (should never happen in normal operation)
     pub fn get_onchange_rendered(&self) -> std::collections::HashMap<String, String> {
-        self.onchange_rendered
-            .lock()
-            .expect("OnChange rendered mutex poisoned")
-            .clone()
+        lock_unpoisoned(&self.onchange_rendered).clone()
     }
 
     /// Check if a hook should be skipped based on its mode
@@ -227,12 +232,7 @@ where
             }
 
             HookMode::Once => {
-                if self
-                    .once_executed
-                    .lock()
-                    .expect("Once-executed mutex poisoned")
-                    .contains(hook.name.as_str())
-                {
+                if lock_unpoisoned(&self.once_executed).contains(hook.name.as_str()) {
                     tracing::debug!("Skipping hook: already executed in this session");
                     return SkipCheckResult {
                         should_skip: true,
@@ -283,11 +283,8 @@ where
                 };
                 let current_hash = crate::hash::hash_content(content_to_hash.as_bytes());
 
-                if let Some(session_hash) = self
-                    .onchange_hashes
-                    .lock()
-                    .expect("OnChange hashes mutex poisoned")
-                    .get(hook.name.as_str())
+                if let Some(session_hash) =
+                    lock_unpoisoned(&self.onchange_hashes).get(hook.name.as_str())
                     && session_hash == &current_hash
                 {
                     tracing::debug!("Skipping hook: content unchanged in this session");
@@ -341,10 +338,7 @@ where
             }
 
             HookMode::Once => {
-                self.once_executed
-                    .lock()
-                    .expect("Once-executed mutex poisoned")
-                    .insert(hook.name.to_string());
+                lock_unpoisoned(&self.once_executed).insert(hook.name.to_string());
             }
 
             HookMode::OnChange => {
@@ -354,20 +348,14 @@ where
                     crate::hash::hash_content(content.as_bytes())
                 });
 
-                self.onchange_hashes
-                    .lock()
-                    .expect("OnChange hashes mutex poisoned")
-                    .insert(hook.name.to_string(), content_hash);
+                lock_unpoisoned(&self.onchange_hashes).insert(hook.name.to_string(), content_hash);
             }
         }
 
         // Save rendered/raw script content if available (for diff display),
         // regardless of mode.
         if let Some(content) = rendered_content {
-            self.onchange_rendered
-                .lock()
-                .expect("OnChange rendered mutex poisoned")
-                .insert(hook.name.to_string(), content);
+            lock_unpoisoned(&self.onchange_rendered).insert(hook.name.to_string(), content);
         }
     }
 
@@ -666,7 +654,7 @@ where
             .map_err(|e| Error::HookExecution(format!("Failed to parse command '{cmd}': {e}")))?;
 
         if parts.is_empty() {
-            return Err(Error::HookExecution("Empty command".to_string()));
+            return Err(Error::HookExecution("Empty command".to_owned()));
         }
 
         let program = &parts[0];
@@ -691,7 +679,7 @@ where
         let script_path = hook
             .script
             .as_ref()
-            .ok_or_else(|| Error::HookExecution("Template hook missing script path".to_string()))?;
+            .ok_or_else(|| Error::HookExecution("Template hook missing script path".to_owned()))?;
 
         // Resolve full script path
         let full_script_path = if script_path.starts_with('/') {
@@ -827,10 +815,10 @@ impl<'a> HookRunnerBuilder<'a, NoOpRenderer> {
         }
 
         // Override/add guisu-specific variables
-        env_vars.insert("GUISU_SOURCE".to_string(), source_dir.display().to_string());
+        env_vars.insert("GUISU_SOURCE".to_owned(), source_dir.display().to_string());
 
         if let Some(home) = dirs::home_dir() {
-            env_vars.insert("HOME".to_string(), home.display().to_string());
+            env_vars.insert("HOME".to_owned(), home.display().to_string());
         }
 
         Self {
@@ -1015,7 +1003,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use crate::hooks::config::{Hook, HookCollections, HookMode};
     use crate::hooks::types::HookName;
@@ -1101,13 +1089,13 @@ mod tests {
         let collections = HookCollections::default();
 
         let mut once_executed = HashSet::new();
-        once_executed.insert("hook1".to_string());
+        once_executed.insert("hook1".to_owned());
 
         let mut onchange_hashes = HashMap::new();
         let mut hash = [0u8; 32];
         hash[0] = 0x12;
         hash[1] = 0x34;
-        onchange_hashes.insert("hook2".to_string(), hash);
+        onchange_hashes.insert("hook2".to_owned(), hash);
 
         let runner = HookRunnerBuilder::new(&collections, temp.path())
             .persistent_state(once_executed.clone(), onchange_hashes.clone())
@@ -1137,8 +1125,8 @@ mod tests {
         let collections = HookCollections::default();
 
         let mut custom_vars = IndexMap::new();
-        custom_vars.insert("VAR1".to_string(), "value1".to_string());
-        custom_vars.insert("VAR2".to_string(), "value2".to_string());
+        custom_vars.insert("VAR1".to_owned(), "value1".to_owned());
+        custom_vars.insert("VAR2".to_owned(), "value2".to_owned());
 
         let runner = HookRunnerBuilder::new(&collections, temp.path())
             .env_vars(custom_vars)
@@ -1169,7 +1157,7 @@ mod tests {
             name: HookName::new(name).unwrap(),
             order: 100,
             platforms: vec![],
-            cmd: Some("echo test".to_string()),
+            cmd: Some("echo test".to_owned()),
             script: None,
             script_content: None,
             env: IndexMap::new(),
@@ -1217,7 +1205,7 @@ mod tests {
             .once_executed
             .lock()
             .unwrap()
-            .insert("test".to_string());
+            .insert("test".to_owned());
 
         let result = runner.should_skip_hook(&hook);
 
@@ -1231,7 +1219,7 @@ mod tests {
         let collections = HookCollections::default();
 
         let mut persistent_once = HashSet::new();
-        persistent_once.insert("test".to_string());
+        persistent_once.insert("test".to_owned());
 
         let runner = HookRunnerBuilder::new(&collections, temp.path())
             .persistent_state(persistent_once, HashMap::new())
@@ -1272,7 +1260,7 @@ mod tests {
             .onchange_hashes
             .lock()
             .unwrap()
-            .insert("test".to_string(), hash);
+            .insert("test".to_owned(), hash);
 
         let result = runner.should_skip_hook(&hook);
 
@@ -1290,7 +1278,7 @@ mod tests {
         let expected_hash = crate::hash::hash_content(hook.get_content().as_bytes());
 
         let mut persistent_onchange = HashMap::new();
-        persistent_onchange.insert("test".to_string(), expected_hash);
+        persistent_onchange.insert("test".to_owned(), expected_hash);
 
         let runner = HookRunnerBuilder::new(&collections, temp.path())
             .persistent_state(HashSet::new(), persistent_onchange)
@@ -1312,7 +1300,7 @@ mod tests {
         different_hash[0] = 0x00;
         different_hash[1] = 0x11;
         different_hash[2] = 0x22;
-        persistent_onchange.insert("test".to_string(), different_hash);
+        persistent_onchange.insert("test".to_owned(), different_hash);
 
         let runner = HookRunnerBuilder::new(&collections, temp.path())
             .persistent_state(HashSet::new(), persistent_onchange)
@@ -1396,12 +1384,12 @@ mod tests {
             .once_executed
             .lock()
             .unwrap()
-            .insert("hook1".to_string());
+            .insert("hook1".to_owned());
         runner
             .once_executed
             .lock()
             .unwrap()
-            .insert("hook2".to_string());
+            .insert("hook2".to_owned());
 
         let executed = runner.get_once_executed();
         assert_eq!(executed.len(), 2);
@@ -1424,12 +1412,12 @@ mod tests {
             .onchange_hashes
             .lock()
             .unwrap()
-            .insert("hook1".to_string(), hash1);
+            .insert("hook1".to_owned(), hash1);
         runner
             .onchange_hashes
             .lock()
             .unwrap()
-            .insert("hook2".to_string(), hash2);
+            .insert("hook2".to_owned(), hash2);
 
         let hashes = runner.get_onchange_hashes();
         assert_eq!(hashes.len(), 2);
@@ -1509,7 +1497,7 @@ mod tests {
             order,
             platforms: vec![],
             cmd: None,
-            script: Some(script.to_string()),
+            script: Some(script.to_owned()),
             script_content: None,
             env: IndexMap::new(),
             failfast,
@@ -1666,8 +1654,8 @@ mod tests {
             name: HookName::new("invalid").unwrap(),
             order: 20,
             platforms: vec![],
-            cmd: Some("echo hi".to_string()),
-            script: Some("later.sh".to_string()),
+            cmd: Some("echo hi".to_owned()),
+            script: Some("later.sh".to_owned()),
             script_content: None,
             env: IndexMap::new(),
             failfast: true,

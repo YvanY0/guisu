@@ -3,6 +3,7 @@
 //! Tests the performance of blake3 hashing at various input sizes,
 //! covering the hot paths in status/apply pipelines.
 #![allow(missing_docs)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use guisu_engine::{hash_content, hash_file};

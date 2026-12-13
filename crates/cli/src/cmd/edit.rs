@@ -17,6 +17,10 @@ use crate::common::RuntimeContext;
 use guisu_config::{Config, Env};
 
 /// Cached regex for matching inline age encrypted values
+#[expect(
+    clippy::expect_used,
+    reason = "the pattern is a compile-time constant, so it cannot fail to compile"
+)]
 static AGE_VALUE_REGEX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(r"age:[A-Za-z0-9+/]+=*")
         .expect("AGE_VALUE_REGEX compilation should never fail")
@@ -145,7 +149,7 @@ fn get_editor(config: &Config) -> (String, Vec<String>) {
         return (editor, vec![]);
     }
 
-    (DEFAULT_EDITOR.to_string(), vec![])
+    (DEFAULT_EDITOR.to_owned(), vec![])
 }
 
 /// Run the editor with the given file
@@ -199,7 +203,7 @@ fn edit_file_with_inline_encryption(
     // Track all encrypted values for re-encryption using cached regex
     let encrypted_positions: Vec<_> = AGE_VALUE_REGEX
         .find_iter(&original_content)
-        .map(|m| (m.start(), m.end(), m.as_str().to_string()))
+        .map(|m| (m.start(), m.end(), m.as_str().to_owned()))
         .collect();
 
     // Decrypt all inline values for editing
@@ -313,7 +317,7 @@ fn edit_encrypted_file(source_file: &Path, config: &Config) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     use tempfile::TempDir;
@@ -522,18 +526,18 @@ mod tests {
     #[test]
     fn test_get_editor_from_config() {
         let mut config = Config::default();
-        config.general.editor = Some("vim".to_string());
-        config.general.editor_args = vec!["-n".to_string()];
+        config.general.editor = Some("vim".to_owned());
+        config.general.editor_args = vec!["-n".to_owned()];
 
         let (editor, args) = get_editor(&config);
         assert_eq!(editor, "vim");
-        assert_eq!(args, vec!["-n".to_string()]);
+        assert_eq!(args, vec!["-n".to_owned()]);
     }
 
     #[test]
     fn test_get_editor_from_config_without_args() {
         let mut config = Config::default();
-        config.general.editor = Some("emacs".to_string());
+        config.general.editor = Some("emacs".to_owned());
 
         let (editor, args) = get_editor(&config);
         assert_eq!(editor, "emacs");

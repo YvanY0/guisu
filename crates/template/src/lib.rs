@@ -51,7 +51,7 @@ pub(crate) fn convert_minijinja_error(err: &minijinja::Error) -> Error {
         (None, Some(line), None) => {
             format!("line {line}")
         }
-        _ => "unknown location".to_string(),
+        _ => "unknown location".to_owned(),
     };
 
     Error::TemplateRenderDetailed {
@@ -62,7 +62,7 @@ pub(crate) fn convert_minijinja_error(err: &minijinja::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     #[test]
@@ -100,15 +100,15 @@ mod tests {
 
     #[test]
     fn test_error_syntax() {
-        let error = Error::TemplateSyntax("invalid syntax".to_string());
+        let error = Error::TemplateSyntax("invalid syntax".to_owned());
         assert_eq!(error.to_string(), "Template syntax error: invalid syntax");
     }
 
     #[test]
     fn test_error_render() {
         let error = Error::TemplateRenderDetailed {
-            location: "test.j2 line 5".to_string(),
-            message: "undefined variable".to_string(),
+            location: "test.j2 line 5".to_owned(),
+            message: "undefined variable".to_owned(),
         };
         assert!(error.to_string().contains("test.j2 line 5"));
         assert!(error.to_string().contains("undefined variable"));
@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn test_error_other() {
-        let error = Error::Message("custom error".to_string());
+        let error = Error::Message("custom error".to_owned());
         assert_eq!(error.to_string(), "custom error");
     }
 
@@ -147,8 +147,8 @@ mod tests {
         // Test the branch where range.start > 200
         // This happens when function returns are inlined
         let error = Error::TemplateRenderDetailed {
-            location: "test.j2 line 5".to_string(), // Simulating large column omission
-            message: "error from inlined function".to_string(),
+            location: "test.j2 line 5".to_owned(), // Simulating large column omission
+            message: "error from inlined function".to_owned(),
         };
 
         let error_string = error.to_string();
@@ -160,8 +160,8 @@ mod tests {
     fn test_error_location_no_name_with_line_only() {
         // Test branch: (None, Some(line), None)
         let error = Error::TemplateRenderDetailed {
-            location: "line 10".to_string(),
-            message: "error without name or column".to_string(),
+            location: "line 10".to_owned(),
+            message: "error without name or column".to_owned(),
         };
 
         let error_string = error.to_string();
@@ -173,8 +173,8 @@ mod tests {
         // Test that we handle errors without location info gracefully
         // This is hard to trigger naturally, so we test the error display
         let error = Error::TemplateRenderDetailed {
-            location: "unknown location".to_string(),
-            message: "test error".to_string(),
+            location: "unknown location".to_owned(),
+            message: "test error".to_owned(),
         };
 
         assert!(error.to_string().contains("unknown location"));
@@ -186,11 +186,11 @@ mod tests {
         // Test that all error variants can be created and displayed
         let errors = vec![
             Error::TemplateRenderDetailed {
-                location: "test".to_string(),
-                message: "msg".to_string(),
+                location: "test".to_owned(),
+                message: "msg".to_owned(),
             },
-            Error::TemplateSyntax("syntax".to_string()),
-            Error::Message("other".to_string()),
+            Error::TemplateSyntax("syntax".to_owned()),
+            Error::Message("other".to_owned()),
             Error::Io(std::io::Error::other("io")),
         ];
 

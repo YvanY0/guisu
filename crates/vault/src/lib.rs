@@ -126,7 +126,7 @@ impl<P: SecretProvider> CachedSecretProvider<P> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -141,7 +141,7 @@ mod tests {
     impl MockProvider {
         fn new(name: &str, response: JsonValue) -> Self {
             Self {
-                _name: name.to_string(),
+                _name: name.to_owned(),
                 available: true,
                 response,
                 call_count: AtomicUsize::new(0),
@@ -150,7 +150,7 @@ mod tests {
 
         fn unavailable(name: &str) -> Self {
             Self {
-                _name: name.to_string(),
+                _name: name.to_owned(),
                 available: false,
                 response: JsonValue::Null,
                 call_count: AtomicUsize::new(0),
@@ -187,31 +187,31 @@ mod tests {
 
     #[test]
     fn test_error_provider_not_available() {
-        let err = Error::VaultProviderNotAvailable("test".to_string());
+        let err = Error::VaultProviderNotAvailable("test".to_owned());
         assert_eq!(err.to_string(), "Provider not available: test");
     }
 
     #[test]
     fn test_error_authentication_required() {
-        let err = Error::VaultAuthenticationRequired("login needed".to_string());
+        let err = Error::VaultAuthenticationRequired("login needed".to_owned());
         assert_eq!(err.to_string(), "Authentication required: login needed");
     }
 
     #[test]
     fn test_error_secret_not_found() {
-        let err = Error::VaultSecretNotFound("my-secret".to_string());
+        let err = Error::VaultSecretNotFound("my-secret".to_owned());
         assert_eq!(err.to_string(), "Secret not found: my-secret");
     }
 
     #[test]
     fn test_error_invalid_arguments() {
-        let err = Error::VaultInvalidArguments("bad args".to_string());
+        let err = Error::VaultInvalidArguments("bad args".to_owned());
         assert_eq!(err.to_string(), "Invalid vault arguments: bad args");
     }
 
     #[test]
     fn test_error_execution_failed() {
-        let err = Error::VaultExecutionFailed("command failed".to_string());
+        let err = Error::VaultExecutionFailed("command failed".to_owned());
         assert_eq!(
             err.to_string(),
             "Vault command execution failed: command failed"
@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn test_error_parse_error() {
-        let err = Error::VaultParseError("invalid json".to_string());
+        let err = Error::VaultParseError("invalid json".to_owned());
         assert_eq!(
             err.to_string(),
             "Failed to parse vault response: invalid json"
@@ -235,13 +235,13 @@ mod tests {
 
     #[test]
     fn test_error_other() {
-        let err = Error::Message("custom error".to_string());
+        let err = Error::Message("custom error".to_owned());
         assert_eq!(err.to_string(), "custom error");
     }
 
     #[test]
     fn test_error_debug() {
-        let err = Error::VaultSecretNotFound("test".to_string());
+        let err = Error::VaultSecretNotFound("test".to_owned());
         let debug = format!("{err:?}");
         assert!(debug.contains("SecretNotFound"));
     }

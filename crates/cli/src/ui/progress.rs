@@ -11,6 +11,10 @@ use indicatif::{ProgressBar, ProgressStyle};
 /// Panics if the hardcoded progress bar template string is invalid.
 /// This should never happen as the template is validated at compile time.
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "the progress bar template is a compile-time constant"
+)]
 pub fn create_progress_bar(total: u64, message: &str) -> ProgressBar {
     let pb = ProgressBar::new(total);
     pb.set_style(
@@ -19,7 +23,7 @@ pub fn create_progress_bar(total: u64, message: &str) -> ProgressBar {
             .expect("progress bar template is valid")
             .progress_chars("#>-"),
     );
-    pb.set_message(message.to_string());
+    pb.set_message(message.to_owned());
     pb
 }
 
@@ -30,6 +34,10 @@ pub fn create_progress_bar(total: u64, message: &str) -> ProgressBar {
 /// Panics if the hardcoded spinner template string is invalid.
 /// This should never happen as the template is validated at compile time.
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "the spinner template is a compile-time constant"
+)]
 pub fn create_spinner(message: &str) -> ProgressBar {
     let pb = ProgressBar::new_spinner();
     pb.set_style(
@@ -37,14 +45,14 @@ pub fn create_spinner(message: &str) -> ProgressBar {
             .template("{spinner} {msg}")
             .expect("spinner template is valid"),
     );
-    pb.set_message(message.to_string());
+    pb.set_message(message.to_owned());
     pb.enable_steady_tick(std::time::Duration::from_millis(100));
     pb
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     #[test]

@@ -50,15 +50,15 @@ impl FromStr for Recipient {
         s.parse::<pq::Recipient>()
             .map(Self::Pq)
             .map_err(|e| crate::Error::InvalidRecipient {
-                recipient: s.to_string(),
-                reason: e.to_string(),
+                recipient: s.to_owned(),
+                reason: e.to_owned(),
             })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
     use crate::Identity;

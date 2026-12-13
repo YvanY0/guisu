@@ -105,7 +105,7 @@ impl ChangePreview {
                     ChangeTag::Equal => PreviewTag::Context,
                 };
 
-                let content = change.value().trim_end_matches('\n').to_string();
+                let content = change.value().trim_end_matches('\n').to_owned();
 
                 lines.push(PreviewLine { tag, content });
             }
@@ -143,7 +143,7 @@ impl ChangePreview {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     // Tests for ChangeSummary

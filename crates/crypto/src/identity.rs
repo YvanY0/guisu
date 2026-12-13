@@ -50,8 +50,8 @@ impl FromStr for Identity {
         s.parse::<pq::Identity>()
             .map(Self::Pq)
             .map_err(|error| Error::InvalidIdentity {
-                reason: error.to_string(),
-                path: "<string>".to_string(),
+                reason: error.to_owned(),
+                path: "<string>".to_owned(),
             })
     }
 }
@@ -102,7 +102,7 @@ impl IdentityFile {
                 }
             } else {
                 Error::IdentityFile {
-                    operation: "read".to_string(),
+                    operation: "read".to_owned(),
                     path: path_str.clone(),
                     source: error,
                 }
@@ -116,7 +116,7 @@ impl IdentityFile {
         for line in reader.lines() {
             line_num += 1;
             let line = line.map_err(|error| Error::IdentityFile {
-                operation: "read".to_string(),
+                operation: "read".to_owned(),
                 path: path_str.clone(),
                 source: error,
             })?;
@@ -140,7 +140,7 @@ impl IdentityFile {
 
         if identities.is_empty() {
             return Err(Error::InvalidIdentity {
-                reason: "No valid post-quantum identities found in file".to_string(),
+                reason: "No valid post-quantum identities found in file".to_owned(),
                 path: path_str,
             });
         }
@@ -183,20 +183,20 @@ impl IdentityFile {
                 .mode(0o600)
                 .open(path_ref)
                 .map_err(|error| Error::IdentityFile {
-                    operation: "write".to_string(),
+                    operation: "write".to_owned(),
                     path: path_str.clone(),
                     source: error,
                 })?;
             file.set_permissions(fs::Permissions::from_mode(0o600))
                 .and_then(|()| file.set_len(0))
                 .map_err(|error| Error::IdentityFile {
-                    operation: "write".to_string(),
+                    operation: "write".to_owned(),
                     path: path_str.clone(),
                     source: error,
                 })?;
             file.write_all(content.as_bytes())
                 .map_err(|error| Error::IdentityFile {
-                    operation: "write".to_string(),
+                    operation: "write".to_owned(),
                     path: path_str,
                     source: error,
                 })?;
@@ -265,7 +265,7 @@ pub fn load_identities<P: AsRef<Path>>(path: P) -> Result<Vec<Identity>> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
     use tempfile::NamedTempFile;

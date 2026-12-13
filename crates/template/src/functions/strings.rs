@@ -9,9 +9,12 @@ use std::sync::{Mutex, OnceLock};
 
 // Regex cache - stores compiled regexes to avoid repeated compilation
 // Limited to 64 entries with LRU eviction to prevent unbounded memory growth
-// Uses LRU (Least Recently Used) eviction strategy for better cache hit率
+// Uses LRU (Least Recently Used) eviction strategy for better cache hit rates
 static REGEX_CACHE: OnceLock<Mutex<lru::LruCache<String, regex::Regex>>> = OnceLock::new();
-const MAX_REGEX_CACHE_SIZE: usize = 64;
+const MAX_REGEX_CACHE_SIZE: NonZeroUsize = match NonZeroUsize::new(64) {
+    Some(size) => size,
+    None => NonZeroUsize::MIN,
+};
 
 /// Quote a string for shell usage
 ///
@@ -55,9 +58,9 @@ pub fn trim(value: &str) -> String {
     // Use pointer comparison - if same pointer, no trimming occurred
     // This is faster than length comparison for this check
     if std::ptr::eq(trimmed.as_ptr(), value.as_ptr()) && trimmed.len() == value.len() {
-        value.to_string()
+        value.to_owned()
     } else {
-        trimmed.to_string()
+        trimmed.to_owned()
     }
 }
 
@@ -80,9 +83,9 @@ pub fn trim_start(value: &str) -> String {
     let trimmed = value.trim_start();
     // Use pointer comparison for fast path detection
     if std::ptr::eq(trimmed.as_ptr(), value.as_ptr()) {
-        value.to_string()
+        value.to_owned()
     } else {
-        trimmed.to_string()
+        trimmed.to_owned()
     }
 }
 
@@ -105,9 +108,9 @@ pub fn trim_end(value: &str) -> String {
     let trimmed = value.trim_end();
     // Use pointer comparison and length check for fast path detection
     if std::ptr::eq(trimmed.as_ptr(), value.as_ptr()) && trimmed.len() == value.len() {
-        value.to_string()
+        value.to_owned()
     } else {
-        trimmed.to_string()
+        trimmed.to_owned()
     }
 }
 
@@ -151,13 +154,14 @@ pub fn regex_match(text: &str, pattern: &str) -> Result<bool, minijinja::Error> 
 /// Uses LRU (Least Recently Used) cache with automatic eviction of old patterns.
 /// This provides better cache hit rates compared to clearing the entire cache.
 fn get_compiled_regex(pattern: &str) -> Result<regex::Regex, minijinja::Error> {
-    let cache = REGEX_CACHE.get_or_init(|| {
-        let capacity =
-            NonZeroUsize::new(MAX_REGEX_CACHE_SIZE).expect("Cache size must be non-zero");
-        Mutex::new(lru::LruCache::new(capacity))
-    });
+    let cache = REGEX_CACHE.get_or_init(|| Mutex::new(lru::LruCache::new(MAX_REGEX_CACHE_SIZE)));
 
-    let mut cache_guard = cache.lock().expect("Regex cache poisoned");
+    // Recover from a poisoned lock: the cache holds compiled regexes, and
+    // a panic elsewhere does not make them unusable. Panicking here would
+    // make every later template that uses a regex fail.
+    let mut cache_guard = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     // Try to get from cache (this updates LRU position if found)
     if let Some(re) = cache_guard.get(pattern) {
@@ -177,7 +181,7 @@ fn get_compiled_regex(pattern: &str) -> Result<regex::Regex, minijinja::Error> {
         })?;
 
     // Store in cache (LRU automatically evicts least recently used entry if full)
-    cache_guard.put(pattern.to_string(), re.clone());
+    cache_guard.put(pattern.to_owned(), re.clone());
     Ok(re)
 }
 
@@ -232,9 +236,7 @@ pub fn regex_replace_all(
 /// {% endfor %}
 /// ```
 pub fn split(text: &str, delimiter: &str) -> Vec<String> {
-    text.split(delimiter)
-        .map(std::string::ToString::to_string)
-        .collect()
+    text.split(delimiter).map(str::to_owned).collect()
 }
 
 /// Join a list of strings with a delimiter

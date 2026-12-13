@@ -1257,7 +1257,7 @@ fn detect_config_drift(
             let contents_differ = target_content != &actual_content;
 
             if user_modified && source_updated && contents_differ {
-                Some(path_str.to_string())
+                Some(path_str.to_owned())
             } else {
                 None
             }
@@ -1267,7 +1267,7 @@ fn detect_config_drift(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use guisu_core::path::AbsPath;
     use guisu_engine::entry::TargetEntry;
@@ -1583,8 +1583,8 @@ mod tests {
         let mut metadata = guisu_engine::state::Metadata::default();
         // Use dest-relative filenames, NOT the absolute paths — the
         // security guard rejects absolute paths.
-        metadata.remove.add("victim.txt".to_string());
-        metadata.remove.add("not-there.txt".to_string());
+        metadata.remove.add("victim.txt".to_owned());
+        metadata.remove.add("not-there.txt".to_owned());
 
         apply_removed_paths(
             &metadata,
@@ -1654,7 +1654,7 @@ mod tests {
         std::fs::write(&victim, b"keep me in dry run").expect("Failed to write victim");
 
         let mut metadata = guisu_engine::state::Metadata::default();
-        metadata.remove.add("victim.txt".to_string());
+        metadata.remove.add("victim.txt".to_owned());
 
         apply_removed_paths(
             &metadata,
@@ -1760,7 +1760,7 @@ mod tests {
         std::fs::write(&victim, b"remove me").expect("Failed to write victim");
 
         let mut metadata = guisu_engine::state::Metadata::default();
-        metadata.remove.add("victim.txt".to_string());
+        metadata.remove.add("victim.txt".to_owned());
 
         let stats = ApplyStats::new();
         apply_removed_paths(

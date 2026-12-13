@@ -44,7 +44,7 @@ pub fn save_entry_state(
     db.set(ENTRY_STATE_BUCKET, path.as_bytes(), &state.to_bytes()?)
         .map_err(|e| Error::BucketOperation {
             operation: "set",
-            bucket: ENTRY_STATE_BUCKET.to_string(),
+            bucket: ENTRY_STATE_BUCKET.to_owned(),
             source: Box::new(e),
         })?;
     Ok(())
@@ -87,7 +87,7 @@ pub fn save_entry_states_batch(
     db.set_batch(ENTRY_STATE_BUCKET, &batch_entries)
         .map_err(|e| Error::BucketOperation {
             operation: "set_batch",
-            bucket: ENTRY_STATE_BUCKET.to_string(),
+            bucket: ENTRY_STATE_BUCKET.to_owned(),
             source: Box::new(e),
         })?;
 
@@ -104,7 +104,7 @@ pub fn get_entry_state(db: &dyn PersistentState, path: &str) -> Result<Option<En
         db.get(ENTRY_STATE_BUCKET, path.as_bytes())
             .map_err(|e| Error::BucketOperation {
                 operation: "get",
-                bucket: ENTRY_STATE_BUCKET.to_string(),
+                bucket: ENTRY_STATE_BUCKET.to_owned(),
                 source: Box::new(e),
             })?;
 
@@ -120,7 +120,7 @@ pub fn delete_entry_state(db: &mut dyn PersistentState, path: &str) -> Result<()
     db.delete(ENTRY_STATE_BUCKET, path.as_bytes())
         .map_err(|e| Error::BucketOperation {
             operation: "delete",
-            bucket: ENTRY_STATE_BUCKET.to_string(),
+            bucket: ENTRY_STATE_BUCKET.to_owned(),
             source: Box::new(e),
         })?;
     Ok(())
@@ -169,7 +169,7 @@ pub fn save_config_metadata(
     db.set(CONFIG_METADATA_BUCKET, b"config", &metadata.to_bytes()?)
         .map_err(|e| Error::BucketOperation {
             operation: "set",
-            bucket: CONFIG_METADATA_BUCKET.to_string(),
+            bucket: CONFIG_METADATA_BUCKET.to_owned(),
             source: Box::new(e),
         })?;
     Ok(())
@@ -188,7 +188,7 @@ pub fn get_config_metadata(db: &dyn PersistentState) -> Result<Option<ConfigMeta
         .get(CONFIG_METADATA_BUCKET, b"config")
         .map_err(|e| Error::BucketOperation {
             operation: "get",
-            bucket: CONFIG_METADATA_BUCKET.to_string(),
+            bucket: CONFIG_METADATA_BUCKET.to_owned(),
             source: Box::new(e),
         })?;
 
@@ -206,7 +206,7 @@ pub fn delete_config_metadata(db: &mut dyn PersistentState) -> Result<()> {
     db.delete(CONFIG_METADATA_BUCKET, b"config")
         .map_err(|e| Error::BucketOperation {
             operation: "delete",
-            bucket: CONFIG_METADATA_BUCKET.to_string(),
+            bucket: CONFIG_METADATA_BUCKET.to_owned(),
             source: Box::new(e),
         })?;
     Ok(())
@@ -214,7 +214,7 @@ pub fn delete_config_metadata(db: &mut dyn PersistentState) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use crate::state::RedbPersistentState;
     use tempfile::TempDir;

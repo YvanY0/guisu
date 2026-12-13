@@ -83,9 +83,9 @@ impl From<&Config> for ConfigInfo {
             },
             UiConfigInfo {
                 icons: match config.ui.icons {
-                    IconMode::Auto => "auto".to_string(),
-                    IconMode::Always => "always".to_string(),
-                    IconMode::Never => "never".to_string(),
+                    IconMode::Auto => "auto".to_owned(),
+                    IconMode::Always => "always".to_owned(),
+                    IconMode::Never => "never".to_owned(),
                 },
                 diff_format: config.ui.diff_format.clone(),
                 context_lines: config.ui.context_lines,
@@ -97,18 +97,18 @@ impl From<&Config> for ConfigInfo {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     #[test]
     fn test_config_info_new() {
         let age = AgeConfigInfo { derive: true };
         let bitwarden = BitwardenConfigInfo {
-            provider: "bw".to_string(),
+            provider: "bw".to_owned(),
         };
         let ui = UiConfigInfo {
-            icons: "auto".to_string(),
-            diff_format: "unified".to_string(),
+            icons: "auto".to_owned(),
+            diff_format: "unified".to_owned(),
             context_lines: 3,
             preview_lines: 20,
         };
@@ -151,7 +151,7 @@ mod tests {
     #[test]
     fn test_bitwarden_config_info_serialization() {
         let bw = BitwardenConfigInfo {
-            provider: "bw".to_string(),
+            provider: "bw".to_owned(),
         };
         let serialized = serde_json::to_string(&bw).unwrap();
 
@@ -168,8 +168,8 @@ mod tests {
     #[test]
     fn test_ui_config_info_serialization() {
         let ui = UiConfigInfo {
-            icons: "always".to_string(),
-            diff_format: "split".to_string(),
+            icons: "always".to_owned(),
+            diff_format: "split".to_owned(),
             context_lines: 5,
             preview_lines: 30,
         };
@@ -207,11 +207,11 @@ mod tests {
         let original = ConfigInfo {
             age: AgeConfigInfo { derive: false },
             bitwarden: BitwardenConfigInfo {
-                provider: "bw".to_string(),
+                provider: "bw".to_owned(),
             },
             ui: UiConfigInfo {
-                icons: "auto".to_string(),
-                diff_format: "unified".to_string(),
+                icons: "auto".to_owned(),
+                diff_format: "unified".to_owned(),
                 context_lines: 3,
                 preview_lines: 20,
             },
@@ -259,9 +259,9 @@ mod tests {
     fn test_from_config_preserves_all_fields() {
         let mut config = Config::default();
         config.age.derive = true;
-        config.bitwarden.provider = "bw".to_string();
+        config.bitwarden.provider = "bw".to_owned();
         config.ui.icons = IconMode::Always;
-        config.ui.diff_format = "split".to_string();
+        config.ui.diff_format = "split".to_owned();
         config.ui.context_lines = 10;
         config.ui.preview_lines = 100;
 
@@ -280,11 +280,11 @@ mod tests {
         let original = ConfigInfo {
             age: AgeConfigInfo { derive: true },
             bitwarden: BitwardenConfigInfo {
-                provider: "bw".to_string(),
+                provider: "bw".to_owned(),
             },
             ui: UiConfigInfo {
-                icons: "auto".to_string(),
-                diff_format: "unified".to_string(),
+                icons: "auto".to_owned(),
+                diff_format: "unified".to_owned(),
                 context_lines: 3,
                 preview_lines: 20,
             },
@@ -302,11 +302,11 @@ mod tests {
         let config = ConfigInfo {
             age: AgeConfigInfo { derive: false },
             bitwarden: BitwardenConfigInfo {
-                provider: "bw".to_string(),
+                provider: "bw".to_owned(),
             },
             ui: UiConfigInfo {
-                icons: "never".to_string(),
-                diff_format: "inline".to_string(),
+                icons: "never".to_owned(),
+                diff_format: "inline".to_owned(),
                 context_lines: 5,
                 preview_lines: 30,
             },

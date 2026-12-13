@@ -374,7 +374,7 @@ pub fn icon_for_file(info: &FileIconInfo, use_nerd_fonts: bool) -> &'static str 
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     // Tests for StatusIcon

@@ -69,7 +69,7 @@ impl IgnoresConfig {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use std::fs;
     use tempfile::TempDir;
@@ -148,9 +148,9 @@ global = [
         let config = IgnoresConfig::load(temp.path()).unwrap();
 
         assert_eq!(config.global.len(), 3);
-        assert!(config.global.contains(&".config/*".to_string()));
-        assert!(config.global.contains(&"!.config/atuin/".to_string()));
-        assert!(config.global.contains(&"!.config/bat/".to_string()));
+        assert!(config.global.contains(&".config/*".to_owned()));
+        assert!(config.global.contains(&"!.config/atuin/".to_owned()));
+        assert!(config.global.contains(&"!.config/bat/".to_owned()));
     }
 
     #[test]

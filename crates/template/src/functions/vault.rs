@@ -84,7 +84,7 @@ impl BitwardenCache {
         // template renders asking for the same item spawn exactly one
         // provider call instead of racing the cache and duplicating it.
         let mut cache = self.cache.lock().map_err(|_| {
-            guisu_vault::Error::VaultExecutionFailed("Bitwarden cache lock poisoned".to_string())
+            guisu_vault::Error::VaultExecutionFailed("Bitwarden cache lock poisoned".to_owned())
         })?;
 
         if let Some(cached_secret) = cache.get(&cache_key) {
@@ -137,12 +137,20 @@ fn convert_error(e: guisu_vault::Error) -> minijinja::Error {
 /// provider. Init failures panic — the template engine can't run if the
 /// vault provider can't be constructed, so it's a startup-time failure
 /// rather than something to surface per-render.
-fn shared_cache(provider_spec: &str) -> Arc<BitwardenCache> {
-    BITWARDEN_CACHE
-        .get_or_init(|| {
-            Arc::new(BitwardenCache::new(provider_spec).expect("Bitwarden provider init failed"))
-        })
-        .clone()
+fn shared_cache(provider_spec: &str) -> Result<Arc<BitwardenCache>, minijinja::Error> {
+    if let Some(cache) = BITWARDEN_CACHE.get() {
+        return Ok(cache.clone());
+    }
+
+    // A provider that cannot be constructed is a normal failure, not a
+    // programming error: the `bw` binary may not be installed. Building the
+    // cache inside `get_or_init` would panic, and a panic inside a
+    // template render takes the whole `apply` down with it.
+    let cache = Arc::new(BitwardenCache::new(provider_spec).map_err(convert_error)?);
+
+    // Another thread may have won the race; either instance works.
+    let _ = BITWARDEN_CACHE.set(cache.clone());
+    Ok(cache)
 }
 
 /// Access Bitwarden Vault items
@@ -191,7 +199,7 @@ pub fn bitwarden(args: &[Value], provider_spec: &str) -> Result<Value, minijinja
         )
     })?;
 
-    let cache = shared_cache(provider_spec);
+    let cache = shared_cache(provider_spec)?;
     let result = cache
         .get_or_fetch(VaultCommand::GetItem { name: item_id })
         .map_err(convert_error)?;
@@ -265,14 +273,14 @@ pub fn bitwarden_attachment(
         )
     })?;
 
-    let cache = shared_cache(provider_spec);
+    let cache = shared_cache(provider_spec)?;
     let result = cache
         .get_or_fetch(VaultCommand::GetAttachment { item_id, filename })
         .map_err(convert_error)?;
 
     // Extract string content from result
     let content = if let Some(s) = result.as_str() {
-        s.to_string()
+        s.to_owned()
     } else {
         result.to_string()
     };
@@ -338,7 +346,7 @@ pub fn bitwarden_fields(args: &[Value], provider_spec: &str) -> Result<Value, mi
         )
     })?;
 
-    let cache = shared_cache(provider_spec);
+    let cache = shared_cache(provider_spec)?;
     let item_value = cache
         .get_or_fetch(VaultCommand::GetItem { name: item_id })
         .map_err(convert_error)?;

@@ -326,7 +326,7 @@ fn build_verify_target_state(context: &RuntimeContext) -> Result<TargetState> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::panic)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};

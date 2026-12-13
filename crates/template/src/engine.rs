@@ -159,7 +159,7 @@ impl TemplateEngine {
         // Register Bitwarden functions with provider closure
         #[cfg(feature = "bw")]
         {
-            let provider = bitwarden_provider.to_string();
+            let provider = bitwarden_provider.to_owned();
 
             let provider_clone = provider.clone();
             env.add_function("bitwarden", move |args: &[minijinja::Value]| {
@@ -226,7 +226,7 @@ impl TemplateEngine {
             #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             let platform = "unknown";
 
-            let platform = platform.to_string();
+            let platform = platform.to_owned();
 
             env.set_loader(move |name| {
                 // Search order for template "Brewfile":
@@ -373,7 +373,7 @@ impl guisu_core::TemplateRenderer for TemplateEngine {
     ) -> guisu_core::Result<String> {
         self.env.render_str(template, Serde(context)).map_err(|e| {
             guisu_core::Error::TemplateRender {
-                path: "<inline>".to_string(),
+                path: "<inline>".to_owned(),
                 source: Box::new(crate::convert_minijinja_error(&e)),
             }
         })
@@ -388,7 +388,7 @@ impl guisu_core::TemplateRenderer for TemplateEngine {
         self.env
             .render_named_str(name, template, Serde(context))
             .map_err(|e| guisu_core::Error::TemplateRender {
-                path: name.to_string(),
+                path: name.to_owned(),
                 source: Box::new(crate::convert_minijinja_error(&e)),
             })
     }
@@ -396,7 +396,7 @@ impl guisu_core::TemplateRenderer for TemplateEngine {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use crate::TemplateContext;
     use guisu_crypto::Identity;
@@ -489,7 +489,7 @@ mod tests {
     fn test_render_str_with_variables() {
         let engine = TemplateEngine::new();
         let mut ctx = TemplateContext::new();
-        ctx.add_variable("name".to_string(), serde_json::json!("Alice"));
+        ctx.add_variable("name".to_owned(), serde_json::json!("Alice"));
 
         let template = "Welcome, {{ name }}!";
         let result = engine.render_str(template, &ctx).unwrap();
@@ -719,7 +719,7 @@ mod tests {
         );
 
         let mut ctx = TemplateContext::new();
-        ctx.add_variable("name".to_string(), serde_json::json!("Alice"));
+        ctx.add_variable("name".to_owned(), serde_json::json!("Alice"));
 
         // Use {% include %} to load the template
         let main_template = "Start {% include 'test' %} End";
@@ -889,7 +889,7 @@ mod tests {
         );
 
         let mut ctx = TemplateContext::new();
-        ctx.add_variable("name".to_string(), serde_json::json!("Alice"));
+        ctx.add_variable("name".to_owned(), serde_json::json!("Alice"));
 
         // Should load the .j2 file
         let main_template = "{% include 'test' %}";
@@ -911,7 +911,7 @@ mod tests {
         );
 
         let mut ctx = TemplateContext::new();
-        ctx.add_variable("value".to_string(), serde_json::json!(42));
+        ctx.add_variable("value".to_owned(), serde_json::json!(42));
 
         // Should load the non-.j2 file
         let main_template = "{% include 'fallback' %}";

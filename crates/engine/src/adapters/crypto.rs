@@ -50,7 +50,7 @@ impl Clone for CryptoDecryptorAdapter {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use crate::content::Decryptor;
     use guisu_crypto::{encrypt, encrypt_inline};

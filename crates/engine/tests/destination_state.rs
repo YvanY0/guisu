@@ -1,5 +1,7 @@
 //! Tests for how the destination state classifies what is on disk.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use guisu_core::path::{AbsPath, RelPath};
 use guisu_engine::RealSystem;
 use guisu_engine::entry::EntryKind;

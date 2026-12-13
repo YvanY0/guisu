@@ -105,6 +105,10 @@ fn is_github_reference(input: &str) -> bool {
 
 /// Clone a repository from GitHub
 #[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::expect_used,
+    reason = "an in-memory git config only fails to allocate"
+)]
 fn clone_from_github(
     repo_ref: &str,
     target_path: &Path,
@@ -245,6 +249,10 @@ fn clone_from_github(
 }
 
 /// Initialize submodules recursively using git2
+#[expect(
+    clippy::expect_used,
+    reason = "an in-memory git config only fails to allocate"
+)]
 fn init_submodules_recursive(repo: &Repository, repo_path: &Path) -> Result<()> {
     let submodules = repo.submodules().context("Failed to get submodules")?;
 
@@ -256,7 +264,7 @@ fn init_submodules_recursive(repo: &Repository, repo_path: &Path) -> Result<()> 
     debug!(count = submodules.len(), "Found submodules");
 
     for mut submodule in submodules {
-        let name = submodule.name().unwrap_or("<unnamed>").to_string();
+        let name = submodule.name().unwrap_or("<unnamed>").to_owned();
         let path = submodule.path().to_path_buf();
         debug!(name = %name, path = %path.display(), "Initializing submodule");
 

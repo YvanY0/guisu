@@ -102,17 +102,17 @@ impl RuntimeContext {
 
     /// Create context from already-resolved paths
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if database path cannot be retrieved or database creation fails.
-    /// This is acceptable for a convenience constructor.
-    #[must_use]
-    pub fn from_parts(config: Arc<Config>, paths: ResolvedPaths) -> Self {
-        // Initialize database (panic on failure since this is a convenience constructor)
-        let db_path = guisu_engine::get_db_path().expect("Failed to get database path");
+    /// Returns an error if the database path cannot be determined or the
+    /// database cannot be created. An unwritable state directory is a
+    /// configuration problem the user has to hear about, not a reason to
+    /// abort the process.
+    pub fn from_parts(config: Arc<Config>, paths: ResolvedPaths) -> Result<Self> {
+        let db_path = guisu_engine::get_db_path().context("Failed to get database path")?;
         let database =
-            RedbPersistentState::new(&db_path).expect("Failed to create database instance");
-        Self {
+            RedbPersistentState::new(&db_path).context("Failed to create the state database")?;
+        Ok(Self {
             config,
             paths,
             config_file: None,
@@ -120,7 +120,7 @@ impl RuntimeContext {
             identities_cache: std::sync::OnceLock::new(),
             guisu_dir_cache: std::sync::OnceLock::new(),
             templates_dir_cache: std::sync::OnceLock::new(),
-        }
+        })
     }
 
     /// Create context from already-resolved paths and existing persistent state
@@ -384,7 +384,7 @@ fn with_j2_age_ext(base: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use guisu_engine::state::{ENTRY_STATE_BUCKET, PersistentState};
     use std::collections::HashMap;

@@ -164,7 +164,7 @@ pub fn decrypt_inline_age_values(
                       \n\
                       [age]\n\
                       identity = \"~/.config/guisu/key.txt\""
-                .to_string(),
+                .to_owned(),
         });
     }
 

@@ -3,7 +3,7 @@
 //! These tests verify that all crypto components work together correctly
 //! in end-to-end workflows.
 
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use guisu_crypto::{
     Identity, IdentityFile, decrypt, decrypt_file_content, encrypt, encrypt_file_content,

@@ -84,7 +84,7 @@ impl FileAttributes {
             is_encrypted: false,
             mode,
         };
-        let mut target_name = filename.to_string();
+        let mut target_name = filename.to_owned();
 
         // Strip .age extension (must be stripped last so .j2.age works).
         if target_name.to_lowercase().ends_with(".age") {
@@ -104,7 +104,7 @@ impl FileAttributes {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     #[test]

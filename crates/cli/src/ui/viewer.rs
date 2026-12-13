@@ -142,7 +142,7 @@ impl FileDiff {
 
             for op in &group {
                 for change in diff.iter_changes(op) {
-                    let content = change.value().trim_end_matches('\n').to_string();
+                    let content = change.value().trim_end_matches('\n').to_owned();
 
                     match change.tag() {
                         ChangeTag::Equal => {
@@ -404,7 +404,7 @@ impl InteractiveDiffViewer {
                         )]),
                         DiffLine::Add { line_num, content } => {
                             let num_str =
-                                line_num.map_or_else(|| "     ".to_string(), |n| format!("{n:4} "));
+                                line_num.map_or_else(|| "     ".to_owned(), |n| format!("{n:4} "));
                             Line::from(vec![
                                 Span::styled(num_str, Style::default().fg(Color::DarkGray)),
                                 Span::styled(
@@ -418,7 +418,7 @@ impl InteractiveDiffViewer {
                         }
                         DiffLine::Remove { line_num, content } => {
                             let num_str =
-                                line_num.map_or_else(|| "     ".to_string(), |n| format!("{n:4} "));
+                                line_num.map_or_else(|| "     ".to_owned(), |n| format!("{n:4} "));
                             Line::from(vec![
                                 Span::styled(num_str, Style::default().fg(Color::DarkGray)),
                                 Span::styled(
@@ -430,7 +430,7 @@ impl InteractiveDiffViewer {
                         }
                         DiffLine::Context { line_num, content } => {
                             let num_str =
-                                line_num.map_or_else(|| "     ".to_string(), |n| format!("{n:4} "));
+                                line_num.map_or_else(|| "     ".to_owned(), |n| format!("{n:4} "));
                             Line::from(vec![
                                 Span::styled(num_str, Style::default().fg(Color::DarkGray)),
                                 Span::raw(" "),
@@ -733,7 +733,7 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     // Tests for FileStatus
@@ -768,7 +768,7 @@ mod tests {
     fn test_diff_line_context() {
         let line = DiffLine::Context {
             line_num: Some(5),
-            content: "unchanged line".to_string(),
+            content: "unchanged line".to_owned(),
         };
 
         match line {
@@ -784,7 +784,7 @@ mod tests {
     fn test_diff_line_add() {
         let line = DiffLine::Add {
             line_num: Some(10),
-            content: "new line".to_string(),
+            content: "new line".to_owned(),
         };
 
         match line {
@@ -800,7 +800,7 @@ mod tests {
     fn test_diff_line_remove() {
         let line = DiffLine::Remove {
             line_num: Some(7),
-            content: "deleted line".to_string(),
+            content: "deleted line".to_owned(),
         };
 
         match line {
@@ -835,7 +835,7 @@ mod tests {
     fn test_diff_line_clone() {
         let line = DiffLine::Add {
             line_num: Some(1),
-            content: "test".to_string(),
+            content: "test".to_owned(),
         };
         let cloned = line.clone();
 
@@ -871,7 +871,7 @@ mod tests {
                 },
                 DiffLine::Context {
                     line_num: Some(10),
-                    content: "line1".to_string(),
+                    content: "line1".to_owned(),
                 },
             ],
         };
@@ -902,9 +902,9 @@ mod tests {
         let new = "line1\nline2\nline3\n";
 
         let diff = FileDiff::new(
-            "test.txt".to_string(),
-            old.to_string(),
-            new.to_string(),
+            "test.txt".to_owned(),
+            old.to_owned(),
+            new.to_owned(),
             FileStatus::Modified,
         );
 
@@ -921,9 +921,9 @@ mod tests {
         let new = "line1\nmodified\nline3\n";
 
         let diff = FileDiff::new(
-            "test.txt".to_string(),
-            old.to_string(),
-            new.to_string(),
+            "test.txt".to_owned(),
+            old.to_owned(),
+            new.to_owned(),
             FileStatus::Modified,
         );
 
@@ -935,9 +935,9 @@ mod tests {
     #[test]
     fn test_file_diff_total_lines_empty() {
         let diff = FileDiff::new(
-            "test.txt".to_string(),
-            "same\n".to_string(),
-            "same\n".to_string(),
+            "test.txt".to_owned(),
+            "same\n".to_owned(),
+            "same\n".to_owned(),
             FileStatus::Modified,
         );
 
@@ -950,9 +950,9 @@ mod tests {
         let new = "line1\nmodified\nline3\n";
 
         let diff = FileDiff::new(
-            "test.txt".to_string(),
-            old.to_string(),
-            new.to_string(),
+            "test.txt".to_owned(),
+            old.to_owned(),
+            new.to_owned(),
             FileStatus::Modified,
         );
 
@@ -964,9 +964,9 @@ mod tests {
     #[test]
     fn test_file_diff_added_status() {
         let diff = FileDiff::new(
-            "new.txt".to_string(),
+            "new.txt".to_owned(),
             String::new(),
-            "new content\n".to_string(),
+            "new content\n".to_owned(),
             FileStatus::Added,
         );
 
@@ -976,8 +976,8 @@ mod tests {
     #[test]
     fn test_file_diff_deleted_status() {
         let diff = FileDiff::new(
-            "old.txt".to_string(),
-            "old content\n".to_string(),
+            "old.txt".to_owned(),
+            "old content\n".to_owned(),
             String::new(),
             FileStatus::Deleted,
         );
@@ -988,9 +988,9 @@ mod tests {
     #[test]
     fn test_file_diff_clone() {
         let diff = FileDiff::new(
-            "test.txt".to_string(),
-            "old\n".to_string(),
-            "new\n".to_string(),
+            "test.txt".to_owned(),
+            "old\n".to_owned(),
+            "new\n".to_owned(),
             FileStatus::Modified,
         );
 
@@ -1006,20 +1006,20 @@ mod tests {
     fn create_test_files() -> Vec<FileDiff> {
         vec![
             FileDiff::new(
-                "file1.txt".to_string(),
-                "old1\n".to_string(),
-                "new1\n".to_string(),
+                "file1.txt".to_owned(),
+                "old1\n".to_owned(),
+                "new1\n".to_owned(),
                 FileStatus::Modified,
             ),
             FileDiff::new(
-                "file2.txt".to_string(),
+                "file2.txt".to_owned(),
                 String::new(),
-                "added\n".to_string(),
+                "added\n".to_owned(),
                 FileStatus::Added,
             ),
             FileDiff::new(
-                "file3.txt".to_string(),
-                "deleted\n".to_string(),
+                "file3.txt".to_owned(),
+                "deleted\n".to_owned(),
                 String::new(),
                 FileStatus::Deleted,
             ),
@@ -1125,9 +1125,9 @@ mod tests {
     #[test]
     fn test_viewer_scroll_to_bottom() {
         let files = vec![FileDiff::new(
-            "file.txt".to_string(),
-            "line1\nline2\nline3\n".to_string(),
-            "line1\nmodified\nline3\nline4\n".to_string(),
+            "file.txt".to_owned(),
+            "line1\nline2\nline3\n".to_owned(),
+            "line1\nmodified\nline3\nline4\n".to_owned(),
             FileStatus::Modified,
         )];
         let mut viewer = InteractiveDiffViewer::new(files);
@@ -1145,7 +1145,7 @@ mod tests {
         let new_lines: Vec<String> = (1..=100).map(|i| format!("modified{i}\n")).collect();
 
         let files = vec![FileDiff::new(
-            "large.txt".to_string(),
+            "large.txt".to_owned(),
             old_lines.join(""),
             new_lines.join(""),
             FileStatus::Modified,
@@ -1162,9 +1162,9 @@ mod tests {
     #[test]
     fn test_viewer_page_down_respects_max() {
         let files = vec![FileDiff::new(
-            "small.txt".to_string(),
-            "a\n".to_string(),
-            "b\n".to_string(),
+            "small.txt".to_owned(),
+            "a\n".to_owned(),
+            "b\n".to_owned(),
             FileStatus::Modified,
         )];
         let mut viewer = InteractiveDiffViewer::new(files);
@@ -1214,7 +1214,7 @@ mod tests {
         let new_lines: Vec<String> = (1..=100).map(|i| format!("modified{i}\n")).collect();
 
         let files = vec![FileDiff::new(
-            "large.txt".to_string(),
+            "large.txt".to_owned(),
             old_lines.join(""),
             new_lines.join(""),
             FileStatus::Modified,

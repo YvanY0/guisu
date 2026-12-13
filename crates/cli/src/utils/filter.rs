@@ -31,7 +31,7 @@ pub fn path_matches_any_filter(target: &RelPath, filters: &[RelPath]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     fn rel(s: &str) -> RelPath {

@@ -45,11 +45,11 @@ pub fn render_script_body(
             Ok(rendered) => rendered,
             Err(e) => {
                 tracing::warn!("Failed to render hook template: {e}");
-                raw.to_string()
+                raw.to_owned()
             }
         };
     }
-    raw.to_string()
+    raw.to_owned()
 }
 
 /// Run a hook process with stdout and stderr connected directly to the parent.
@@ -251,8 +251,8 @@ fn parse_shebang_for_display(
             )));
         }
 
-        let interpreter = parts[1].to_string();
-        let args = parts[2..].iter().map(|s| (*s).to_string()).collect();
+        let interpreter = parts[1].to_owned();
+        let args = parts[2..].iter().map(|s| (*s).to_owned()).collect();
         return Ok((interpreter, args));
     }
 
@@ -266,9 +266,9 @@ fn parse_shebang_for_display(
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| Error::HookExecution(format!("Invalid interpreter path: {}", parts[0])))?
-        .to_string();
+        .to_owned();
 
-    let args = parts[1..].iter().map(|s| (*s).to_string()).collect();
+    let args = parts[1..].iter().map(|s| (*s).to_owned()).collect();
     Ok((interpreter, args))
 }
 
@@ -311,12 +311,12 @@ pub(crate) fn infer_interpreter(script_path: &Path) -> Result<(String, Vec<Strin
         }
     };
 
-    Ok((interpreter.to_string(), vec![]))
+    Ok((interpreter.to_owned(), vec![]))
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     #[test]
@@ -341,8 +341,8 @@ mod tests {
 
     #[test]
     fn render_script_body_dispatches_and_falls_back() {
-        let ok_render = |_: &str| -> Result<String> { Ok("rendered".to_string()) };
-        let fail_render = |_: &str| -> Result<String> { Err(Error::Message("boom".to_string())) };
+        let ok_render = |_: &str| -> Result<String> { Ok("rendered".to_owned()) };
+        let fail_render = |_: &str| -> Result<String> { Err(Error::Message("boom".to_owned())) };
 
         assert_eq!(
             render_script_body("a.sh.j2", "{{ x }}", &ok_render),

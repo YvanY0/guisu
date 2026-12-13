@@ -196,7 +196,7 @@ fn get_editor() -> String {
 
     // Platform-specific defaults
     if cfg!(windows) {
-        "notepad".to_string()
+        "notepad".to_owned()
     } else if cfg!(target_os = "macos") {
         // Check if nano is available, otherwise fall back to vi
         if Command::new("which")
@@ -204,19 +204,19 @@ fn get_editor() -> String {
             .output()
             .is_ok_and(|o| o.status.success())
         {
-            "nano".to_string()
+            "nano".to_owned()
         } else {
-            "vi".to_string()
+            "vi".to_owned()
         }
     } else {
         // Unix/Linux
-        "vi".to_string()
+        "vi".to_owned()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     // Tests for merge content generation logic

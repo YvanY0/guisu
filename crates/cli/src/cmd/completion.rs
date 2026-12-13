@@ -31,7 +31,7 @@ impl CompletionCommand {
     /// `missing_errors_doc` lint.
     pub fn run(&self) -> Result<()> {
         let mut cmd = Cli::command();
-        let bin = cmd.get_name().to_string();
+        let bin = cmd.get_name().to_owned();
         clap_complete::generate(self.shell, &mut cmd, bin, &mut std::io::stdout());
         Ok(())
     }

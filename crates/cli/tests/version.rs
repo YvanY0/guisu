@@ -4,7 +4,7 @@
 //! so assertion failures print a coloured diff of expected vs actual,
 //! which makes regressions in CLI output format much easier to triage.
 
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use assert_cmd::Command;
 use pretty_assertions::assert_eq;

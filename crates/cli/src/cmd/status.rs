@@ -365,7 +365,7 @@ fn format_display_path(dest_root: &AbsPath, target_path: &RelPath, absolute_path
 
 #[cfg(test)]
 mod format_display_path_tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     fn dest_root() -> AbsPath {
@@ -761,12 +761,12 @@ fn build_tree<'a>(files: &[&'a FileInfo]) -> BTreeMap<String, TreeNode<'a>> {
         for (i, &part) in path_parts.iter().enumerate() {
             if i == path_parts.len() - 1 {
                 // Last part - this is the file
-                current.insert(part.to_string(), TreeNode::File(file));
+                current.insert(part.to_owned(), TreeNode::File(file));
             } else {
                 // Directory part
                 current =
                     match current
-                        .entry(part.to_string())
+                        .entry(part.to_owned())
                         .or_insert_with(|| TreeNode::Directory {
                             children: BTreeMap::new(),
                         }) {
@@ -1003,7 +1003,7 @@ fn print_hooks_status(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     // Tests for OutputFormat
@@ -1121,7 +1121,7 @@ mod tests {
     #[test]
     fn test_file_info_status_str() {
         let file = FileInfo {
-            path: "test.txt".to_string(),
+            path: "test.txt".to_owned(),
             status: FileStatus::Latent,
             file_type: 'F',
         };
@@ -1134,7 +1134,7 @@ mod tests {
     #[test]
     fn test_file_info_debug() {
         let file = FileInfo {
-            path: "test.txt".to_string(),
+            path: "test.txt".to_owned(),
             status: FileStatus::Ahead,
             file_type: 'F',
         };
@@ -1213,7 +1213,7 @@ mod tests {
     #[test]
     fn test_build_tree_single_file() {
         let file = FileInfo {
-            path: "test.txt".to_string(),
+            path: "test.txt".to_owned(),
             status: FileStatus::Latent,
             file_type: 'F',
         };
@@ -1232,12 +1232,12 @@ mod tests {
     #[test]
     fn test_build_tree_nested_files() {
         let file1 = FileInfo {
-            path: "dir1/file1.txt".to_string(),
+            path: "dir1/file1.txt".to_owned(),
             status: FileStatus::Latent,
             file_type: 'F',
         };
         let file2 = FileInfo {
-            path: "dir1/file2.txt".to_string(),
+            path: "dir1/file2.txt".to_owned(),
             status: FileStatus::Behind,
             file_type: 'F',
         };
@@ -1260,7 +1260,7 @@ mod tests {
     #[test]
     fn test_build_tree_deep_nesting() {
         let file = FileInfo {
-            path: "a/b/c/d/file.txt".to_string(),
+            path: "a/b/c/d/file.txt".to_owned(),
             status: FileStatus::Conflict,
             file_type: 'F',
         };
@@ -1288,17 +1288,17 @@ mod tests {
     #[test]
     fn test_build_tree_multiple_roots() {
         let file1 = FileInfo {
-            path: "dir1/file1.txt".to_string(),
+            path: "dir1/file1.txt".to_owned(),
             status: FileStatus::Latent,
             file_type: 'F',
         };
         let file2 = FileInfo {
-            path: "dir2/file2.txt".to_string(),
+            path: "dir2/file2.txt".to_owned(),
             status: FileStatus::Behind,
             file_type: 'F',
         };
         let file3 = FileInfo {
-            path: "file3.txt".to_string(),
+            path: "file3.txt".to_owned(),
             status: FileStatus::Ahead,
             file_type: 'F',
         };
@@ -1314,12 +1314,12 @@ mod tests {
     #[test]
     fn test_build_tree_mixed_depths() {
         let file1 = FileInfo {
-            path: "a/b/deep.txt".to_string(),
+            path: "a/b/deep.txt".to_owned(),
             status: FileStatus::Latent,
             file_type: 'F',
         };
         let file2 = FileInfo {
-            path: "a/shallow.txt".to_string(),
+            path: "a/shallow.txt".to_owned(),
             status: FileStatus::Behind,
             file_type: 'F',
         };

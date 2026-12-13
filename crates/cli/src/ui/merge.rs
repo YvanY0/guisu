@@ -41,28 +41,28 @@ impl MergeResult {
 ///
 /// Add conflict markers to merge result
 fn add_conflict_marker(result: &mut Vec<String>, local_line: &str, remote_line: &str) {
-    result.push("<<<<<<< LOCAL (destination)".to_string());
-    result.push(local_line.to_string());
-    result.push("=======".to_string());
-    result.push(remote_line.to_string());
-    result.push(">>>>>>> REMOTE (source)".to_string());
+    result.push("<<<<<<< LOCAL (destination)".to_owned());
+    result.push(local_line.to_owned());
+    result.push("=======".to_owned());
+    result.push(remote_line.to_owned());
+    result.push(">>>>>>> REMOTE (source)".to_owned());
 }
 
 /// Handle case where all three versions have the same line
 fn handle_unchanged_line(result: &mut Vec<String>, line: &str) -> (usize, usize, usize) {
-    result.push(line.to_string());
+    result.push(line.to_owned());
     (1, 1, 1) // Advance all indices
 }
 
 /// Handle case where only remote changed
 fn handle_remote_only_change(result: &mut Vec<String>, remote: &str) -> (usize, usize, usize) {
-    result.push(remote.to_string());
+    result.push(remote.to_owned());
     (1, 1, 1) // Advance all indices
 }
 
 /// Handle case where only local changed
 fn handle_local_only_change(result: &mut Vec<String>, local: &str) -> (usize, usize, usize) {
-    result.push(local.to_string());
+    result.push(local.to_owned());
     (1, 1, 1) // Advance all indices
 }
 
@@ -75,7 +75,7 @@ fn handle_both_changes(
 ) -> (usize, usize, usize) {
     if local == remote {
         // Same change in both
-        result.push(local.to_string());
+        result.push(local.to_owned());
     } else {
         // Conflict: different changes
         *has_conflicts = true;
@@ -92,7 +92,7 @@ fn handle_additions(
     has_conflicts: &mut bool,
 ) -> (usize, usize, usize) {
     if local == remote {
-        result.push(local.to_string());
+        result.push(local.to_owned());
         (0, 1, 1) // Don't advance base
     } else {
         // Conflict: different additions
@@ -153,22 +153,22 @@ pub fn three_way_merge(base: &str, local: &str, remote: &str) -> Result<MergeRes
             (None, Some(l), Some(r)) => handle_additions(&mut result, l, r, &mut has_conflicts),
             (None, Some(l), None) => {
                 // Added in local only
-                result.push(l.to_string());
+                result.push(l.to_owned());
                 (0, 1, 0)
             }
             (None, None, Some(r)) => {
                 // Added in remote only
-                result.push(r.to_string());
+                result.push(r.to_owned());
                 (0, 0, 1)
             }
             (Some(_), None, Some(r)) => {
                 // Deleted in local, maybe modified in remote
-                result.push(r.to_string());
+                result.push(r.to_owned());
                 (1, 0, 1)
             }
             (Some(_), Some(l), None) => {
                 // Deleted in remote, maybe modified in local
-                result.push(l.to_string());
+                result.push(l.to_owned());
                 (1, 1, 0)
             }
             (Some(_), None, None) => {
@@ -182,10 +182,10 @@ pub fn three_way_merge(base: &str, local: &str, remote: &str) -> Result<MergeRes
             _ => {
                 // Handle remaining cases
                 if let Some(l) = local_line {
-                    result.push(l.to_string());
+                    result.push(l.to_owned());
                     (0, 1, 0)
                 } else if let Some(r) = remote_line {
-                    result.push(r.to_string());
+                    result.push(r.to_owned());
                     (0, 0, 1)
                 } else {
                     break;
@@ -231,14 +231,14 @@ pub fn two_way_merge(local: &str, remote: &str) -> Result<MergeResult> {
                 if in_conflict {
                     // End of conflict region
                     has_conflicts = true;
-                    result.push("<<<<<<< LOCAL (destination)".to_string());
-                    result.extend(conflict_local.drain(..).map(|s: &str| s.to_string()));
-                    result.push("=======".to_string());
-                    result.extend(conflict_remote.drain(..).map(|s: &str| s.to_string()));
-                    result.push(">>>>>>> REMOTE (source)".to_string());
+                    result.push("<<<<<<< LOCAL (destination)".to_owned());
+                    result.extend(conflict_local.drain(..).map(|s: &str| s.to_owned()));
+                    result.push("=======".to_owned());
+                    result.extend(conflict_remote.drain(..).map(|s: &str| s.to_owned()));
+                    result.push(">>>>>>> REMOTE (source)".to_owned());
                     in_conflict = false;
                 }
-                result.push(change.value().trim_end_matches('\n').to_string());
+                result.push(change.value().trim_end_matches('\n').to_owned());
             }
             ChangeTag::Delete => {
                 in_conflict = true;
@@ -254,11 +254,11 @@ pub fn two_way_merge(local: &str, remote: &str) -> Result<MergeResult> {
     // Handle any remaining conflict
     if in_conflict {
         has_conflicts = true;
-        result.push("<<<<<<< LOCAL (destination)".to_string());
-        result.extend(conflict_local.drain(..).map(|s: &str| s.to_string()));
-        result.push("=======".to_string());
-        result.extend(conflict_remote.drain(..).map(|s: &str| s.to_string()));
-        result.push(">>>>>>> REMOTE (source)".to_string());
+        result.push("<<<<<<< LOCAL (destination)".to_owned());
+        result.extend(conflict_local.drain(..).map(|s: &str| s.to_owned()));
+        result.push("=======".to_owned());
+        result.extend(conflict_remote.drain(..).map(|s: &str| s.to_owned()));
+        result.push(">>>>>>> REMOTE (source)".to_owned());
     }
 
     let merged = result.join("\n");
@@ -272,34 +272,34 @@ pub fn two_way_merge(local: &str, remote: &str) -> Result<MergeResult> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     // Tests for MergeResult
 
     #[test]
     fn test_merge_result_success_has_no_conflicts() {
-        let result = MergeResult::Success("merged content".to_string());
+        let result = MergeResult::Success("merged content".to_owned());
         assert!(!result.has_conflicts());
     }
 
     #[test]
     fn test_merge_result_conflicts_has_conflicts() {
-        let result = MergeResult::Conflicts("conflict content".to_string());
+        let result = MergeResult::Conflicts("conflict content".to_owned());
         assert!(result.has_conflicts());
     }
 
     #[test]
     fn test_merge_result_success_content() {
         let content = "successful merge";
-        let result = MergeResult::Success(content.to_string());
+        let result = MergeResult::Success(content.to_owned());
         assert_eq!(result.content(), content);
     }
 
     #[test]
     fn test_merge_result_conflicts_content() {
         let content = "conflicted merge";
-        let result = MergeResult::Conflicts(content.to_string());
+        let result = MergeResult::Conflicts(content.to_owned());
         assert_eq!(result.content(), content);
     }
 

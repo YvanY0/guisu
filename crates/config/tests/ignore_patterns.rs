@@ -1,6 +1,6 @@
 //! Integration tests for ignore pattern matching
 
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use guisu_config::IgnoreMatcher;
 use std::path::Path;

@@ -221,9 +221,9 @@ mod tests {
 
         // Invalid state
         report.total_issues = 3;
-        report.invalid_hashes = vec!["file1.txt".to_string()];
-        report.orphaned_entries = vec!["file2.txt".to_string()];
-        report.incomplete_entries = vec!["file3.txt".to_string()];
+        report.invalid_hashes = vec!["file1.txt".to_owned()];
+        report.orphaned_entries = vec!["file2.txt".to_owned()];
+        report.incomplete_entries = vec!["file3.txt".to_owned()];
 
         let summary = report.summary();
         assert!(summary.contains("✗"));

@@ -107,7 +107,7 @@ fn load_variable_file(path: &Path) -> Result<Option<VariableFile>> {
 
     // Get the filename without extension
     let file_stem = match path.file_stem().and_then(|s| s.to_str()) {
-        Some(stem) => stem.to_string(),
+        Some(stem) => stem.to_owned(),
         None => return Ok(None),
     };
 
@@ -158,7 +158,7 @@ fn merge_variables(base: &mut IndexMap<String, JsonValue>, overlay: IndexMap<Str
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use serde_json::json;
     use tempfile::TempDir;
@@ -378,12 +378,12 @@ platform_key = "linux-specific"
     #[test]
     fn test_merge_variables_simple_overwrite() {
         let mut base = IndexMap::new();
-        base.insert("key1".to_string(), json!("value1"));
-        base.insert("key2".to_string(), json!(42));
+        base.insert("key1".to_owned(), json!("value1"));
+        base.insert("key2".to_owned(), json!(42));
 
         let mut overlay = IndexMap::new();
-        overlay.insert("key2".to_string(), json!(100)); // Overwrite
-        overlay.insert("key3".to_string(), json!("new")); // Add new
+        overlay.insert("key2".to_owned(), json!(100)); // Overwrite
+        overlay.insert("key3".to_owned(), json!("new")); // Add new
 
         merge_variables(&mut base, overlay);
 
@@ -396,7 +396,7 @@ platform_key = "linux-specific"
     fn test_merge_variables_deep_merge_objects() {
         let mut base = IndexMap::new();
         base.insert(
-            "app".to_string(),
+            "app".to_owned(),
             json!({
                 "name": "base-app",
                 "settings": {
@@ -408,7 +408,7 @@ platform_key = "linux-specific"
 
         let mut overlay = IndexMap::new();
         overlay.insert(
-            "app".to_string(),
+            "app".to_owned(),
             json!({
                 "settings": {
                     "debug": true,
@@ -429,10 +429,10 @@ platform_key = "linux-specific"
     #[test]
     fn test_merge_variables_overwrite_with_different_type() {
         let mut base = IndexMap::new();
-        base.insert("key".to_string(), json!({"nested": "object"}));
+        base.insert("key".to_owned(), json!({"nested": "object"}));
 
         let mut overlay = IndexMap::new();
-        overlay.insert("key".to_string(), json!("simple string"));
+        overlay.insert("key".to_owned(), json!("simple string"));
 
         merge_variables(&mut base, overlay);
 
@@ -443,7 +443,7 @@ platform_key = "linux-specific"
     #[test]
     fn test_merge_variables_empty_overlay() {
         let mut base = IndexMap::new();
-        base.insert("key".to_string(), json!("value"));
+        base.insert("key".to_owned(), json!("value"));
 
         let overlay = IndexMap::new();
 
@@ -458,7 +458,7 @@ platform_key = "linux-specific"
         let mut base = IndexMap::new();
 
         let mut overlay = IndexMap::new();
-        overlay.insert("key".to_string(), json!("value"));
+        overlay.insert("key".to_owned(), json!("value"));
 
         merge_variables(&mut base, overlay);
 

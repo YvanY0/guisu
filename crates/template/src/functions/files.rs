@@ -115,7 +115,7 @@ pub fn include(state: &minijinja::State, path: &str) -> Result<String, minijinja
     let src_dir_str = state
         .lookup("guisu")
         .and_then(|guisu| guisu.get_attr("srcDir").ok())
-        .and_then(|v| v.as_str().map(std::string::ToString::to_string))
+        .and_then(|v| v.as_str().map(str::to_owned))
         .ok_or_else(|| {
             minijinja::Error::new(
                 minijinja::ErrorKind::InvalidOperation,
@@ -188,7 +188,7 @@ pub fn include_template(state: &minijinja::State, path: &str) -> Result<String, 
     let working_tree_str = state
         .lookup("guisu")
         .and_then(|guisu| guisu.get_attr("workingTree").ok())
-        .and_then(|v| v.as_str().map(std::string::ToString::to_string))
+        .and_then(|v| v.as_str().map(str::to_owned))
         .ok_or_else(|| {
             minijinja::Error::new(
                 minijinja::ErrorKind::InvalidOperation,

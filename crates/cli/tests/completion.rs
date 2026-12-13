@@ -1,6 +1,6 @@
 //! Integration tests for the `guisu completion` subcommand
 
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use assert_cmd::Command;
 use serial_test::serial;

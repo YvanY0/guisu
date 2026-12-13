@@ -37,7 +37,7 @@ pub fn create_processor(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use crate::attr::FileAttributes;
     use guisu_crypto::encrypt;

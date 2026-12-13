@@ -154,10 +154,10 @@ impl RedbPersistentState {
             HOOK_STATE_BUCKET => Ok(TableDefinition::new(HOOK_STATE_BUCKET)),
             CONFIG_METADATA_BUCKET => Ok(TableDefinition::new(CONFIG_METADATA_BUCKET)),
             _ => Err(Error::InvalidBucket {
-                name: bucket.to_string(),
+                name: bucket.to_owned(),
                 context: "Valid buckets are ENTRY_STATE_BUCKET, HOOK_STATE_BUCKET, \
                           and CONFIG_METADATA_BUCKET. This is a programming error."
-                    .to_string(),
+                    .to_owned(),
             }),
         }
     }
@@ -182,7 +182,7 @@ impl PersistentState for RedbPersistentState {
             Err(e) => {
                 return Err(Error::BucketOperation {
                     operation: "open_table",
-                    bucket: bucket.to_string(),
+                    bucket: bucket.to_owned(),
                     source: Box::new(e),
                 });
             }
@@ -193,7 +193,7 @@ impl PersistentState for RedbPersistentState {
             Ok(None) => Ok(None),
             Err(e) => Err(Error::BucketOperation {
                 operation: "get",
-                bucket: bucket.to_string(),
+                bucket: bucket.to_owned(),
                 source: Box::new(e),
             }),
         }
@@ -214,14 +214,14 @@ impl PersistentState for RedbPersistentState {
                     .open_table(table_def)
                     .map_err(|e| Error::BucketOperation {
                         operation: "open_table",
-                        bucket: bucket.to_string(),
+                        bucket: bucket.to_owned(),
                         source: Box::new(e),
                     })?;
             table
                 .insert(key, value)
                 .map_err(|e| Error::BucketOperation {
                     operation: "insert",
-                    bucket: bucket.to_string(),
+                    bucket: bucket.to_owned(),
                     source: Box::new(e),
                 })?;
         }
@@ -253,7 +253,7 @@ impl PersistentState for RedbPersistentState {
                     .open_table(table_def)
                     .map_err(|e| Error::BucketOperation {
                         operation: "open_table",
-                        bucket: bucket.to_string(),
+                        bucket: bucket.to_owned(),
                         source: Box::new(e),
                     })?;
 
@@ -263,7 +263,7 @@ impl PersistentState for RedbPersistentState {
                     .insert(*key, *value)
                     .map_err(|e| Error::BucketOperation {
                         operation: "insert",
-                        bucket: bucket.to_string(),
+                        bucket: bucket.to_owned(),
                         source: Box::new(e),
                     })?;
             }
@@ -290,12 +290,12 @@ impl PersistentState for RedbPersistentState {
                     .open_table(table_def)
                     .map_err(|e| Error::BucketOperation {
                         operation: "open_table",
-                        bucket: bucket.to_string(),
+                        bucket: bucket.to_owned(),
                         source: Box::new(e),
                     })?;
             table.remove(key).map_err(|e| Error::BucketOperation {
                 operation: "remove",
-                bucket: bucket.to_string(),
+                bucket: bucket.to_owned(),
                 source: Box::new(e),
             })?;
         }
@@ -345,7 +345,7 @@ impl PersistentState for RedbPersistentState {
             Err(e) => {
                 return Err(Error::BucketOperation {
                     operation: "open_table",
-                    bucket: bucket.to_string(),
+                    bucket: bucket.to_owned(),
                     source: Box::new(e),
                 });
             }
@@ -353,14 +353,14 @@ impl PersistentState for RedbPersistentState {
 
         let iter = table.iter().map_err(|e| Error::BucketOperation {
             operation: "iter",
-            bucket: bucket.to_string(),
+            bucket: bucket.to_owned(),
             source: Box::new(e),
         })?;
 
         for item in iter {
             let (key, value) = item.map_err(|e| Error::BucketOperation {
                 operation: "iter_next",
-                bucket: bucket.to_string(),
+                bucket: bucket.to_owned(),
                 source: Box::new(e),
             })?;
             f(key.value(), value.value())?;
@@ -379,7 +379,7 @@ pub fn hash_data(data: &[u8]) -> [u8; 32] {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
     use crate::state::{EntryState, HookState, ScriptState};
@@ -606,11 +606,11 @@ mod tests {
     fn test_hook_state_serialization() {
         let mut state = HookState::new();
         state.content_hash = Some([1u8; 32]);
-        state.once_executed.insert("hook1".to_string());
-        state.onchange_hashes.insert("hook2".to_string(), [2u8; 32]);
+        state.once_executed.insert("hook1".to_owned());
+        state.onchange_hashes.insert("hook2".to_owned(), [2u8; 32]);
         state
             .onchange_rendered
-            .insert("hook2".to_string(), "echo changed".to_string());
+            .insert("hook2".to_owned(), "echo changed".to_owned());
 
         let bytes = state.to_bytes().expect("failed to serialize");
         let restored = HookState::from_bytes(&bytes).expect("failed to deserialize");
@@ -671,7 +671,7 @@ mod tests {
                     .data
                     .write()
                     .expect("MockPersistentState lock should not be poisoned");
-                data.entry(bucket.to_string())
+                data.entry(bucket.to_owned())
                     .or_default()
                     .insert(key.to_vec(), value.to_vec());
                 Ok(())
@@ -682,7 +682,7 @@ mod tests {
                     .data
                     .write()
                     .expect("MockPersistentState lock should not be poisoned");
-                let bucket_data = data.entry(bucket.to_string()).or_default();
+                let bucket_data = data.entry(bucket.to_owned()).or_default();
                 for (key, value) in entries {
                     bucket_data.insert(key.to_vec(), value.to_vec());
                 }

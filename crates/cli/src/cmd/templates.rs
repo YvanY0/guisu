@@ -52,7 +52,7 @@ pub fn run_list(source_dir: &Path, _config: &Config) -> Result<()> {
             if path.is_file()
                 && let Some(name) = path.file_name().and_then(|n| n.to_str())
             {
-                template_names.insert(name.to_string());
+                template_names.insert(name.to_owned());
             }
         }
     }
@@ -68,7 +68,7 @@ pub fn run_list(source_dir: &Path, _config: &Config) -> Result<()> {
             if path.is_file()
                 && let Some(name) = path.file_name().and_then(|n| n.to_str())
             {
-                template_names.insert(name.to_string());
+                template_names.insert(name.to_owned());
             }
         }
     }
@@ -239,7 +239,7 @@ fn enhance_template_error(error_msg: &str, template_source: &str) -> String {
     let cleaned_msg = if let Some(pos) = error_msg.find(" (in ") {
         error_msg[..pos].to_string()
     } else {
-        error_msg.to_string()
+        error_msg.to_owned()
     };
 
     // Try to extract line number from error message
@@ -272,7 +272,7 @@ fn enhance_template_error(error_msg: &str, template_source: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     // Tests for enhance_template_error

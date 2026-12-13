@@ -94,7 +94,7 @@ impl HookBodies {
         match &self.renderer {
             Some(render) => render(content),
             None => Err(guisu_core::Error::Message(
-                "hook template renderer unavailable".to_string(),
+                "hook template renderer unavailable".to_owned(),
             )),
         }
     }
