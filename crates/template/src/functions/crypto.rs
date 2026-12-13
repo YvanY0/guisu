@@ -73,7 +73,15 @@ pub fn encrypt(value: &str, identities: &Arc<Vec<Identity>>) -> Result<String, m
         ));
     }
 
-    let recipient = identities[0].to_public();
+    let recipient = identities
+        .first()
+        .ok_or_else(|| {
+            minijinja::Error::new(
+                minijinja::ErrorKind::InvalidOperation,
+                "No age identity is available for encryption",
+            )
+        })?
+        .to_public();
     encrypt_inline(value, &[recipient]).map_err(|e| {
         minijinja::Error::new(
             minijinja::ErrorKind::InvalidOperation,

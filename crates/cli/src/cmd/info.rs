@@ -518,7 +518,9 @@ fn display_age_identity_files(age: &AgeInfo) {
     if age.identities.len() == 1 {
         print_row(
             "Identity",
-            &age.identities[0],
+            age.identities
+                .first()
+                .map_or(NOT_CONFIGURED, String::as_str),
             age.all_files_exist,
             (!age.all_files_exist).then_some(SOME_FILES_NOT_FOUND),
         );

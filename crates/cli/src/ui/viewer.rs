@@ -120,8 +120,9 @@ impl FileDiff {
                 continue;
             }
 
-            let first = &group[0];
-            let last = &group[group.len() - 1];
+            let (Some(first), Some(last)) = (group.first(), group.last()) else {
+                continue;
+            };
 
             let old_start = first.old_range().start + 1;
             let old_len = last.old_range().end - first.old_range().start;
@@ -335,8 +336,14 @@ impl InteractiveDiffViewer {
             ])
             .split(frame.area());
 
-        self.render_file_list(frame, chunks[0]);
-        self.render_diff_view(frame, chunks[1]);
+        let Some(file_list_area) = chunks.first() else {
+            return;
+        };
+        self.render_file_list(frame, *file_list_area);
+
+        if let Some(diff_area) = chunks.get(1) {
+            self.render_diff_view(frame, *diff_area);
+        }
     }
 
     /// Render file list
@@ -720,15 +727,20 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
             Constraint::Percentage((100 - percent_y) / 2),
         ])
         .split(r);
+    let Some(popup_area) = popup_layout.get(1).copied() else {
+        return r;
+    };
 
-    Layout::default()
+    let popup_layout = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
             Constraint::Percentage((100 - percent_x) / 2),
             Constraint::Percentage(percent_x),
             Constraint::Percentage((100 - percent_x) / 2),
         ])
-        .split(popup_layout[1])[1]
+        .split(popup_area);
+
+    popup_layout.get(1).copied().unwrap_or(r)
 }
 
 #[cfg(test)]
@@ -1348,5 +1360,11 @@ mod tests {
         // Should scale to small area
         assert_eq!(centered.width, 10);
         assert_eq!(centered.height, 10);
+    }
+
+    #[test]
+    fn test_compute_hunks_with_empty_content() {
+        let hunks = FileDiff::compute_hunks("", "", 3);
+        assert!(hunks.is_empty());
     }
 }

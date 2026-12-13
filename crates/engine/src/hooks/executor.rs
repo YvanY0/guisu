@@ -658,8 +658,9 @@ where
             return Err(Error::hook_execution("Empty command".to_owned()));
         }
 
-        let program = &parts[0];
-        let args = &parts[1..];
+        let (program, args) = parts
+            .split_first()
+            .ok_or_else(|| Error::hook_execution("Empty command"))?;
 
         tracing::debug!("Executing command: {} {:?}", program, args);
         tracing::debug!("Working directory: {}", working_dir.display());

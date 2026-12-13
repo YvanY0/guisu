@@ -82,8 +82,11 @@ impl ConflictPrompt {
         preview: ChangePreview,
         change_type: ChangeType,
     ) -> Self {
+        let actions = ConflictAction::all_actions();
         let mut list_state = ListState::default();
-        list_state.select(Some(0)); // Select first item by default
+        if !actions.is_empty() {
+            list_state.select(Some(0)); // Select first item by default
+        }
 
         Self {
             file_path,
@@ -91,7 +94,7 @@ impl ConflictPrompt {
             preview,
             theme: Theme::new(),
             list_state,
-            actions: ConflictAction::all_actions(),
+            actions,
             preview_scroll: 0,
             change_type,
         }
@@ -164,17 +167,19 @@ impl ConflictPrompt {
             ])
             .split(frame.area());
 
-        // Render title
-        self.render_title(frame, chunks[0]);
-
-        // Render preview
-        self.render_preview(frame, chunks[1]);
-
-        // Render actions
-        self.render_actions(frame, chunks[2]);
-
-        // Render help
-        self.render_help(frame, chunks[3]);
+        // Keep rendering resilient if the layout constraints change.
+        if let Some(area) = chunks.first() {
+            self.render_title(frame, *area);
+        }
+        if let Some(area) = chunks.get(1) {
+            self.render_preview(frame, *area);
+        }
+        if let Some(area) = chunks.get(2) {
+            self.render_actions(frame, *area);
+        }
+        if let Some(area) = chunks.get(3) {
+            self.render_help(frame, *area);
+        }
     }
 
     /// Render title section
@@ -333,32 +338,41 @@ impl ConflictPrompt {
 
     /// Move to previous item
     fn previous(&mut self) {
-        let i = match self.list_state.selected() {
-            Some(i) => {
-                if i == 0 {
-                    self.actions.len() - 1
-                } else {
-                    i - 1
-                }
+        if self.actions.is_empty() {
+            self.list_state.select(None);
+            return;
+        }
+
+        let previous = self.list_state.selected().map_or(0, |index| {
+            if index == 0 {
+                self.actions.len() - 1
+            } else {
+                index - 1
             }
-            None => 0,
-        };
-        self.list_state.select(Some(i));
+        });
+        self.list_state.select(Some(previous));
     }
 
     /// Move to next item
     fn next(&mut self) {
-        let i = match self.list_state.selected() {
-            Some(i) => (i + 1) % self.actions.len(),
-            None => 0,
-        };
-        self.list_state.select(Some(i));
+        if self.actions.is_empty() {
+            self.list_state.select(None);
+            return;
+        }
+
+        let next = self
+            .list_state
+            .selected()
+            .map_or(0, |index| (index + 1) % self.actions.len());
+        self.list_state.select(Some(next));
     }
 
     /// Get the currently selected action
     fn get_selected_action(&self) -> ConflictAction {
-        let idx = self.list_state.selected().unwrap_or(0);
-        self.actions[idx]
+        self.list_state
+            .selected()
+            .and_then(|index| self.actions.get(index).copied())
+            .unwrap_or(ConflictAction::Quit)
     }
 
     /// Scroll preview up
@@ -575,6 +589,18 @@ mod tests {
         // Previous should wrap to last item
         prompt.previous();
         assert_eq!(prompt.list_state.selected(), Some(5));
+        assert_eq!(prompt.get_selected_action(), ConflictAction::Quit);
+    }
+
+    #[test]
+    fn test_conflict_prompt_handles_no_actions() {
+        let mut prompt = create_test_prompt();
+        prompt.actions.clear();
+
+        prompt.previous();
+        prompt.next();
+
+        assert_eq!(prompt.list_state.selected(), None);
         assert_eq!(prompt.get_selected_action(), ConflictAction::Quit);
     }
 

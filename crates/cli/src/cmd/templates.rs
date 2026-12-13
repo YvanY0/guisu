@@ -260,7 +260,10 @@ fn enhance_template_error(error_msg: &str, template_source: &str) -> String {
     if let Some(line_no) = line_num {
         let lines: Vec<&str> = template_source.lines().collect();
         if line_no > 0 && line_no <= lines.len() {
-            let source_line = lines[line_no - 1]; // lines are 1-indexed
+            // Lines are 1-indexed.
+            let Some(source_line) = lines.get(line_no - 1) else {
+                return cleaned_msg;
+            };
             // Show the full line content (no truncation)
             return format!("{cleaned_msg}\\nSource line {line_no}:\\n  {source_line}");
         }

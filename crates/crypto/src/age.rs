@@ -187,8 +187,10 @@ pub fn decrypt(data: &[u8], identities: &[Identity]) -> Result<Vec<u8>> {
     }
 
     // Fast path for single identity (common case)
-    if identities.len() == 1 {
-        return decrypt_single(data, &identities[0]);
+    if identities.len() == 1
+        && let Some(identity) = identities.first()
+    {
+        return decrypt_single(data, identity);
     }
 
     let age_identities: Vec<&dyn age::Identity> =

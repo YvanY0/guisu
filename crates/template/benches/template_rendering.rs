@@ -73,7 +73,7 @@ fn bench_regex_cache(c: &mut Criterion) {
         ];
         let mut idx = 0;
         b.iter(|| {
-            let template = templates[idx % templates.len()];
+            let template = &templates[idx % templates.len()];
             idx += 1;
             engine
                 .render_str(template, &ctx)

@@ -192,7 +192,7 @@ pub fn bitwarden(args: &[Value], provider_spec: &str) -> Result<Value, minijinja
         ));
     }
 
-    let item_id = args[0].as_str().ok_or_else(|| {
+    let item_id = args.first().and_then(Value::as_str).ok_or_else(|| {
         minijinja::Error::new(
             minijinja::ErrorKind::InvalidOperation,
             "Item ID must be a string",
@@ -259,14 +259,14 @@ pub fn bitwarden_attachment(
         ));
     }
 
-    let filename = args[0].as_str().ok_or_else(|| {
+    let filename = args.first().and_then(Value::as_str).ok_or_else(|| {
         minijinja::Error::new(
             minijinja::ErrorKind::InvalidOperation,
             "Filename must be a string",
         )
     })?;
 
-    let item_id = args[1].as_str().ok_or_else(|| {
+    let item_id = args.get(1).and_then(Value::as_str).ok_or_else(|| {
         minijinja::Error::new(
             minijinja::ErrorKind::InvalidOperation,
             "Item ID must be a string",
@@ -332,14 +332,14 @@ pub fn bitwarden_fields(args: &[Value], provider_spec: &str) -> Result<Value, mi
         ));
     }
 
-    let item_id = args[0].as_str().ok_or_else(|| {
+    let item_id = args.first().and_then(Value::as_str).ok_or_else(|| {
         minijinja::Error::new(
             minijinja::ErrorKind::InvalidOperation,
             "Item ID must be a string",
         )
     })?;
 
-    let field_name = args[1].as_str().ok_or_else(|| {
+    let field_name = args.get(1).and_then(Value::as_str).ok_or_else(|| {
         minijinja::Error::new(
             minijinja::ErrorKind::InvalidOperation,
             "Field name must be a string",
@@ -451,7 +451,7 @@ pub fn bitwarden_secrets(args: &[Value]) -> Result<Value, minijinja::Error> {
         ));
     }
 
-    let secret_id = args[0].as_str().ok_or_else(|| {
+    let secret_id = args.first().and_then(Value::as_str).ok_or_else(|| {
         minijinja::Error::new(
             minijinja::ErrorKind::InvalidOperation,
             "Secret ID must be a string",
