@@ -590,13 +590,21 @@ fn handle_hooks_stage(
 /// `handle_hooks_stage` (apply), which previously repeated the same three
 /// merge loops.
 fn merge_runner_state<R: ScriptRenderer + Sync>(runner: &HookRunner<'_, R>, state: &mut HookState) {
-    for hook_name in runner.get_once_executed() {
+    let mut once_executed: Vec<_> = runner.get_once_executed().into_iter().collect();
+    once_executed.sort();
+    for hook_name in once_executed {
         state.mark_executed_once(hook_name);
     }
-    for (hook_name, content_hash) in runner.get_onchange_hashes() {
+
+    let mut onchange_hashes: Vec<_> = runner.get_onchange_hashes().into_iter().collect();
+    onchange_hashes.sort_by(|(left, _), (right, _)| left.cmp(right));
+    for (hook_name, content_hash) in onchange_hashes {
         state.update_onchange_hash(hook_name, content_hash);
     }
-    for (hook_name, rendered_content) in runner.get_onchange_rendered() {
+
+    let mut onchange_rendered: Vec<_> = runner.get_onchange_rendered().into_iter().collect();
+    onchange_rendered.sort_by(|(left, _), (right, _)| left.cmp(right));
+    for (hook_name, rendered_content) in onchange_rendered {
         state.update_onchange_rendered(hook_name, rendered_content);
     }
 }

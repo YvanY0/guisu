@@ -433,6 +433,10 @@ mod tests {
             Ok(())
         }
 
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "the in-memory test database stores records in a HashMap"
+        )]
         fn for_each(
             &self,
             bucket: &str,

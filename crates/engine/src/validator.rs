@@ -86,8 +86,9 @@ impl StateValidator {
     pub fn validate(db: &dyn PersistentState) -> Result<ValidationReport> {
         let mut report = ValidationReport::default();
 
-        // Get all entries from database
-        let entries = Self::get_all_entries(db)?;
+        // Sort by path so validation reports are stable between runs.
+        let mut entries: Vec<_> = Self::get_all_entries(db)?.into_iter().collect();
+        entries.sort_by(|(left, _), (right, _)| left.cmp(right));
         report.entries_checked = entries.len();
 
         for (path, state) in &entries {
