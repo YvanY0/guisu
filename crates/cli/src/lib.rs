@@ -492,12 +492,9 @@ fn execute_command(command: Commands, context: &mut RuntimeContext) -> Result<Ex
     // Commands that need to wrap `execute` with extra logic (pre/post
     // hooks, summary printing) call `cmd.execute(context)?` directly.
     match command {
-        Commands::Init { .. } => {
-            unreachable!("Init command already handled above")
-        }
-        Commands::Completion(_) => {
-            unreachable!("Completion command already handled above")
-        }
+        Commands::Init { .. } | Commands::Completion(_) => Err(anyhow::anyhow!(
+            "Early-exit command reached normal command dispatch"
+        )),
         Commands::Add(add_cmd) => dispatch_leaf(&add_cmd, context),
         Commands::Apply(mut apply_cmd) => {
             // Apply runs hooks before/after `execute` and prints a

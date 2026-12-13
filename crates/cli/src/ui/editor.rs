@@ -217,6 +217,10 @@ fn get_editor() -> String {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![expect(
+        clippy::indexing_slicing,
+        reason = "tests use known fixture indexes; production code is checked"
+    )]
     use super::*;
 
     // Tests for merge content generation logic

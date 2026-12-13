@@ -161,6 +161,10 @@ fn merge_variables(base: &mut IndexMap<String, JsonValue>, overlay: IndexMap<Str
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![expect(
+        clippy::indexing_slicing,
+        reason = "tests use known fixture indexes; production code is checked"
+    )]
     use super::*;
     use serde_json::json;
     use tempfile::TempDir;

@@ -621,13 +621,10 @@ where
                 "Hook '{}' has neither cmd nor script (validation should have caught this)",
                 hook.name
             ))),
-            (Some(_), Some(_)) => {
-                // This should be impossible due to validation
-                unreachable!(
-                    "Hook '{}' validation ensures only cmd or script, not both",
-                    hook.name
-                )
-            }
+            (Some(_), Some(_)) => Err(Error::hook_config(format!(
+                "Hook '{}' has both cmd and script; configure only one",
+                hook.name
+            ))),
         }
     }
 
@@ -1010,6 +1007,10 @@ where
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![expect(
+        clippy::indexing_slicing,
+        reason = "tests use known fixture indexes; production code is checked"
+    )]
     use super::*;
     use crate::hooks::config::{Hook, HookCollections, HookMode};
     use crate::hooks::types::HookName;

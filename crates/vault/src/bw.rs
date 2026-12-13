@@ -48,12 +48,12 @@ fn bw_args_for(cmd: VaultCommand<'_>) -> Vec<&str> {
 ///
 /// rbw has a flatter CLI shape: `rbw get [--raw] <name>` — `--raw`
 /// is added because we always parse the output as JSON.
-fn rbw_args_for(cmd: VaultCommand<'_>) -> Vec<&str> {
+fn rbw_args_for(cmd: VaultCommand<'_>) -> Result<Vec<&str>> {
     match cmd {
-        VaultCommand::GetItem { name } => vec!["get", "--raw", name],
-        VaultCommand::GetAttachment { .. } => {
-            unreachable!("RbwCli::execute should reject GetAttachment")
-        }
+        VaultCommand::GetItem { name } => Ok(vec!["get", "--raw", name]),
+        VaultCommand::GetAttachment { .. } => Err(Error::VaultExecutionFailed(
+            "rbw does not support attachments; use bw for bitwardenAttachment".to_owned(),
+        )),
     }
 }
 
@@ -409,7 +409,7 @@ impl RbwCli {
     ///   Only `public_key` and `fingerprint` are available. Use bw CLI if you need
     ///   to access SSH private keys in templates.
     fn execute_rbw(&self, cmd: VaultCommand<'_>) -> Result<JsonValue> {
-        let args = rbw_args_for(cmd);
+        let args = rbw_args_for(cmd)?;
 
         // Execute rbw - it handles daemon startup and unlocking automatically
         let output = Command::new(&self.bin)

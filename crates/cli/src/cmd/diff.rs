@@ -692,9 +692,10 @@ fn render_diff_hunks(diff: &TextDiff<'_, '_, str>) -> String {
             output.push('\n'); // Add blank line between hunks
         }
 
-        // Compute hunk header ranges from operations
-        let first_op = &group[0];
-        let last_op = &group[group.len() - 1];
+        // Compute hunk header ranges from operations.
+        let (Some(first_op), Some(last_op)) = (group.first(), group.last()) else {
+            continue;
+        };
 
         let old_start = first_op.old_range().start;
         let new_start = first_op.new_range().start;
@@ -1171,6 +1172,10 @@ fn print_hooks_status(source_dir: &Path, config: &Config, db: &mut dyn Persisten
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![expect(
+        clippy::indexing_slicing,
+        reason = "tests use known fixture indexes; production code is checked"
+    )]
     use super::*;
 
     // Tests for DiffCommand structure

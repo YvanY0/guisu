@@ -4,6 +4,7 @@
 //! in end-to-end workflows.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(clippy::indexing_slicing, reason = "tests use known fixture indexes")]
 
 use guisu_crypto::{
     Identity, IdentityFile, decrypt, decrypt_file_content, encrypt, encrypt_file_content,

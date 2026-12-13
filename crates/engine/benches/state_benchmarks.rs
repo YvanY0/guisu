@@ -1,60 +1,72 @@
 //! Benchmarks for state building and processing
 //!
 //! These benchmarks measure the performance of hot paths in guisu:
-//! - Source state reading (file I/O + attribute parsing)
+//! - Source tree walking and state reading (file I/O + attribute parsing)
 //! - Target state building (template rendering + processing)
 //! - Destination state reading (file metadata queries)
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use guisu_core::path::AbsPath;
+use guisu_engine::state::SourceState;
 use tempfile::TempDir;
 
-/// Create a test repository with N files
+/// Create a dotfiles-style source tree with `num_files` files.
+///
+/// Every 50 files live in a separate directory, which reflects how dotfiles
+/// are commonly organized and measures traversal across a modest directory
+/// tree as well as the per-file work in `SourceState::read`.
 fn create_test_repo(num_files: usize) -> TempDir {
     let temp = TempDir::new().expect("Failed to create temp directory");
     let source = temp.path().join("source");
     std::fs::create_dir_all(&source).expect("Failed to create source directory");
 
-    // Create various file types
     for i in 0..num_files {
+        let directory = source.join(format!("group_{:02}", i / 50));
+        std::fs::create_dir_all(&directory).expect("Failed to create source subdirectory");
         let filename = match i % 4 {
             0 => format!("file_{i}.txt"),
-            1 => format!(".config_{i}"),   // Dotfile
-            2 => format!("data_{i}.json"), // Regular file
-            3 => format!("script_{i}.sh"), // Script file
-            _ => unreachable!("i % 4 only yields 0..=3"),
+            1 => format!(".config_{i}"),
+            2 => format!("data_{i}.json"),
+            _ => format!("script_{i}.sh"),
         };
-
-        let content = format!("Content for file {i}\n");
-        std::fs::write(source.join(&filename), content)
-            .unwrap_or_else(|_| panic!("Failed to write file: {filename}"));
+        std::fs::write(directory.join(filename), format!("Content for file {i}\n"))
+            .expect("Failed to write source file");
     }
 
     temp
 }
 
-/// Benchmark source state reading
+/// Benchmark the walker alone and the complete source-state read.
 fn bench_source_state_read(c: &mut Criterion) {
     let mut group = c.benchmark_group("source_state_read");
 
-    for size in &[10, 50, 100, 500] {
+    for size in &[10, 50, 100, 500, 1_000, 5_000] {
         let temp = create_test_repo(*size);
         let source = temp.path().join("source");
 
+        group.bench_with_input(BenchmarkId::new("walk", size), &source, |b, source_path| {
+            b.iter(|| {
+                let count = walkdir::WalkDir::new(std::hint::black_box(source_path))
+                    .follow_links(false)
+                    .into_iter()
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.file_type().is_file())
+                    .count();
+                std::hint::black_box(count)
+            });
+        });
+
+        let source_abs = AbsPath::new(source).expect("source path is absolute");
         group.bench_with_input(
-            BenchmarkId::from_parameter(size),
-            &source,
-            |b, source_path| {
+            BenchmarkId::new("source_state", size),
+            &source_abs,
+            |b, root| {
                 b.iter(|| {
-                    // This would call SourceState::read
-                    // For now, just measure file walking
-                    let count = walkdir::WalkDir::new(std::hint::black_box(source_path))
-                        .into_iter()
-                        .filter_map(Result::ok)
-                        .filter(|e| e.file_type().is_file())
-                        .count();
-                    std::hint::black_box(count)
+                    let state = SourceState::read(std::hint::black_box(root.clone()))
+                        .expect("source state should read");
+                    std::hint::black_box(state.len())
                 });
             },
         );

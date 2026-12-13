@@ -313,7 +313,7 @@ fn run_impl(
             render_simple(&file_infos, show_all, is_single_file, &lscolors, show_icons);
         }
         OutputFormat::Tree => {
-            render_tree(&file_infos, show_all, is_single_file, &lscolors, show_icons);
+            render_tree(&file_infos, show_all, is_single_file, &lscolors, show_icons)?;
         }
     }
 
@@ -749,7 +749,7 @@ fn get_file_style(file: &FileInfo, lscolors: &LsColors) -> AnsiStyle {
 }
 
 /// Build nested tree structure from file list
-fn build_tree<'a>(files: &[&'a FileInfo]) -> BTreeMap<String, TreeNode<'a>> {
+fn build_tree<'a>(files: &[&'a FileInfo]) -> anyhow::Result<BTreeMap<String, TreeNode<'a>>> {
     let mut root: BTreeMap<String, TreeNode> = BTreeMap::new();
 
     for file in files {
@@ -764,22 +764,24 @@ fn build_tree<'a>(files: &[&'a FileInfo]) -> BTreeMap<String, TreeNode<'a>> {
                 current.insert(part.to_owned(), TreeNode::File(file));
             } else {
                 // Directory part
-                current =
-                    match current
-                        .entry(part.to_owned())
-                        .or_insert_with(|| TreeNode::Directory {
-                            children: BTreeMap::new(),
-                        }) {
-                        TreeNode::Directory { children } => children,
-                        TreeNode::File(_) => {
-                            unreachable!("Cannot navigate into a file as if it were a directory")
-                        }
-                    };
+                current = match current.entry(part.to_owned()).or_insert_with(|| {
+                    TreeNode::Directory {
+                        children: BTreeMap::new(),
+                    }
+                }) {
+                    TreeNode::Directory { children } => children,
+                    TreeNode::File(_) => {
+                        anyhow::bail!(
+                            "Cannot build status tree: {} is both a file and a parent directory",
+                            file.path
+                        );
+                    }
+                };
             }
         }
     }
 
-    root
+    Ok(root)
 }
 
 /// Render tree node recursively
@@ -841,7 +843,7 @@ fn render_tree(
     is_single_file: bool,
     lscolors: &LsColors,
     use_nerd_fonts: bool,
-) {
+) -> Result<()> {
     let latent = files
         .iter()
         .filter(|f| f.status == FileStatus::Latent)
@@ -910,11 +912,11 @@ fn render_tree(
             println!("  {}", "No files to show".dimmed());
             println!();
         }
-        return;
+        return Ok(());
     }
 
     // Build and render tree
-    let tree = build_tree(&filtered_files);
+    let tree = build_tree(&filtered_files)?;
 
     if !is_single_file {
         println!("   {}", ".".bright_cyan().bold());
@@ -928,6 +930,7 @@ fn render_tree(
     if !is_single_file {
         println!();
     }
+    Ok(())
 }
 
 /// Check and print hooks status
@@ -1004,6 +1007,10 @@ fn print_hooks_status(
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![expect(
+        clippy::indexing_slicing,
+        reason = "tests use known fixture indexes; production code is checked"
+    )]
     use super::*;
 
     // Tests for OutputFormat
@@ -1206,7 +1213,7 @@ mod tests {
     #[test]
     fn test_build_tree_empty() {
         let files: Vec<&FileInfo> = vec![];
-        let tree = build_tree(&files);
+        let tree = build_tree(&files).expect("valid test paths");
         assert!(tree.is_empty());
     }
 
@@ -1219,7 +1226,7 @@ mod tests {
         };
         let file_list = vec![&file];
 
-        let tree = build_tree(&file_list);
+        let tree = build_tree(&file_list).expect("valid test paths");
         assert_eq!(tree.len(), 1);
         assert!(tree.contains_key("test.txt"));
 
@@ -1243,7 +1250,7 @@ mod tests {
         };
         let file_list = vec![&file1, &file2];
 
-        let tree = build_tree(&file_list);
+        let tree = build_tree(&file_list).expect("valid test paths");
         assert_eq!(tree.len(), 1);
         assert!(tree.contains_key("dir1"));
 
@@ -1266,7 +1273,7 @@ mod tests {
         };
         let file_list = vec![&file];
 
-        let tree = build_tree(&file_list);
+        let tree = build_tree(&file_list).expect("valid test paths");
         assert_eq!(tree.len(), 1);
         assert!(tree.contains_key("a"));
 
@@ -1304,7 +1311,7 @@ mod tests {
         };
         let file_list = vec![&file1, &file2, &file3];
 
-        let tree = build_tree(&file_list);
+        let tree = build_tree(&file_list).expect("valid test paths");
         assert_eq!(tree.len(), 3);
         assert!(tree.contains_key("dir1"));
         assert!(tree.contains_key("dir2"));
@@ -1325,7 +1332,7 @@ mod tests {
         };
         let file_list = vec![&file1, &file2];
 
-        let tree = build_tree(&file_list);
+        let tree = build_tree(&file_list).expect("valid test paths");
         assert_eq!(tree.len(), 1);
 
         match tree.get("a") {

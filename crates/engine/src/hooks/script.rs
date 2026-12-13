@@ -244,33 +244,32 @@ fn parse_shebang_for_display(
 
     let shebang = first_line[2..].trim();
     if shebang.starts_with("/usr/bin/env") || shebang.starts_with("/bin/env") {
-        let parts: Vec<&str> = shebang.split_whitespace().collect();
-        if parts.len() < 2 {
+        let mut parts = shebang.split_whitespace();
+        let _env = parts.next();
+        let Some(interpreter) = parts.next() else {
             return Err(Error::hook_execution(format!(
                 "Invalid env shebang: {first_line}"
             )));
-        }
-
-        let interpreter = parts[1].to_owned();
-        let args = parts[2..].iter().map(|s| (*s).to_owned()).collect();
-        return Ok((interpreter, args));
+        };
+        let args = parts.map(str::to_owned).collect();
+        return Ok((interpreter.to_owned(), args));
     }
 
-    let parts: Vec<&str> = shebang.split_whitespace().collect();
-    if parts.is_empty() {
+    let mut parts = shebang.split_whitespace();
+    let Some(program) = parts.next() else {
         return Err(Error::hook_execution(format!(
             "Empty shebang: {first_line}"
         )));
-    }
+    };
 
-    let interpreter_path = PathBuf::from(parts[0]);
+    let interpreter_path = PathBuf::from(program);
     let interpreter = interpreter_path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| Error::hook_execution(format!("Invalid interpreter path: {}", parts[0])))?
+        .ok_or_else(|| Error::hook_execution(format!("Invalid interpreter path: {program}")))?
         .to_owned();
 
-    let args = parts[1..].iter().map(|s| (*s).to_owned()).collect();
+    let args = parts.map(str::to_owned).collect();
     Ok((interpreter, args))
 }
 

@@ -450,7 +450,9 @@ fn handle_interactive_conflict(
                 info!("Apply operation cancelled by user");
                 Ok(false)
             }
-            _ => unreachable!("Unexpected action returned from prompt_action"),
+            ConflictAction::AllSkip | ConflictAction::AllOverride | ConflictAction::Diff => Err(
+                anyhow::anyhow!("Unexpected conflict action returned from the single-file prompt"),
+            ),
         }
     } else {
         Ok(entry_needs_update(
@@ -1307,6 +1309,10 @@ fn detect_config_drift(
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![expect(
+        clippy::indexing_slicing,
+        reason = "tests use known fixture indexes; production code is checked"
+    )]
     use super::*;
     use guisu_core::path::AbsPath;
     use guisu_engine::entry::TargetEntry;

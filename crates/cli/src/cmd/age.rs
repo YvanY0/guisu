@@ -14,12 +14,6 @@ use walkdir::WalkDir;
 
 use guisu_config::Config;
 
-static INLINE_PATTERN: std::sync::LazyLock<regex::Regex> =
-    std::sync::LazyLock::new(|| match regex::Regex::new(r"age:[A-Za-z0-9+/]+=*") {
-        Ok(regex) => regex,
-        Err(error) => panic!("Invalid built-in inline age regex: {error}"),
-    });
-
 /// Generate a new post-quantum age identity.
 ///
 /// Without an explicit output path, uses the configured identity path or the
@@ -179,6 +173,8 @@ fn load_migration_identities(
 /// Scan the source tree for encrypted files and inline encrypted values.
 fn scan_encrypted_files(source_dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     println!("{}", "Scanning for encrypted files...".dimmed());
+    let inline_pattern = regex::Regex::new(r"age:[A-Za-z0-9+/]+=*")
+        .context("Invalid built-in inline age pattern")?;
     let mut encrypted_files = Vec::new();
     let mut inline_files = Vec::new();
 
@@ -192,7 +188,7 @@ fn scan_encrypted_files(source_dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>
         if path.extension().is_some_and(|extension| extension == "age") {
             encrypted_files.push(path);
         } else if std::fs::read_to_string(&path)
-            .is_ok_and(|content| content.contains("age:") && INLINE_PATTERN.is_match(&content))
+            .is_ok_and(|content| content.contains("age:") && inline_pattern.is_match(&content))
         {
             inline_files.push(path);
         }

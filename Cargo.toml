@@ -23,6 +23,9 @@ pedantic = { level = "deny", priority = -1 }
 correctness = { level = "deny", priority = -1 }
 unwrap_used = "deny"
 expect_used = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+unreachable = "deny"
 todo = "warn"
 
 [workspace.lints.rust]
