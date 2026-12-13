@@ -472,7 +472,7 @@ impl Config {
 
     /// Merge per-platform variables and ignores from the source directory
     fn merge_platform_sources(&mut self, source_dir: &Path) {
-        let platform = CURRENT_PLATFORM.os;
+        let platform = CURRENT_PLATFORM.os.as_str();
         let guisu_dir = source_dir.join(".guisu");
         if !guisu_dir.exists() {
             return;
@@ -968,7 +968,7 @@ impl Config {
     /// This combines global patterns with platform-specific patterns.
     #[must_use]
     pub fn platform_ignore_patterns(&self) -> (Vec<String>, Vec<String>) {
-        let platform = CURRENT_PLATFORM.os;
+        let platform = CURRENT_PLATFORM.os.as_str();
         let platform_patterns = match platform {
             "darwin" => &self.ignore.darwin,
             "linux" => &self.ignore.linux,
@@ -1351,7 +1351,7 @@ name = "Test User"
         assert_eq!(global, vec!["*.tmp"]);
 
         // Platform-specific depends on current platform
-        let current_platform = CURRENT_PLATFORM.os;
+        let current_platform = CURRENT_PLATFORM.os.as_str();
         match current_platform {
             "darwin" => assert_eq!(platform, vec![".DS_Store"]),
             "linux" => assert_eq!(platform, vec!["*.swp"]),

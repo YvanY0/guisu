@@ -207,7 +207,7 @@ fn run_impl(
 
     // Load variables from .guisu/variables/ directory
     let guisu_dir = source_dir.guisu_dir();
-    let platform_name = guisu_core::platform::CURRENT_PLATFORM.os;
+    let platform_name = guisu_core::platform::CURRENT_PLATFORM.os.as_str();
 
     let guisu_variables = if guisu_dir.exists() {
         guisu_config::variables::load_variables(&guisu_dir, platform_name)
@@ -944,7 +944,7 @@ fn print_hooks_status(
         return;
     };
 
-    let platform = guisu_core::platform::CURRENT_PLATFORM.os;
+    let platform = guisu_core::platform::CURRENT_PLATFORM.os.as_str();
     let bodies = crate::utils::hooks::HookBodies::with_fallback(source_dir, config);
 
     // Hooks relevant on this platform — one list feeds both body resolution

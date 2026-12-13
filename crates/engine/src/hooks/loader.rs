@@ -39,7 +39,10 @@ impl HookLoader {
     /// out at each call site is what let the call sites drift.
     #[must_use]
     pub fn current_platform(source_dir: &Path) -> Self {
-        Self::new(source_dir, guisu_core::platform::CURRENT_PLATFORM.os)
+        Self::new(
+            source_dir,
+            guisu_core::platform::CURRENT_PLATFORM.os.as_str(),
+        )
     }
 
     /// The hooks directory this loader reads from (`.guisu/hooks`).

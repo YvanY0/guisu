@@ -344,7 +344,7 @@ fn run_impl(
 
     // Get .guisu directory and platform name for loading variables and ignore patterns
     let guisu_dir = source_dir.guisu_dir();
-    let platform_name = guisu_core::platform::CURRENT_PLATFORM.os;
+    let platform_name = guisu_core::platform::CURRENT_PLATFORM.os.as_str();
 
     // Load metadata for create-once tracking
     let metadata =
@@ -1132,7 +1132,7 @@ fn print_hooks_status(source_dir: &Path, config: &Config, db: &mut dyn Persisten
         return false;
     };
 
-    let platform = CURRENT_PLATFORM.os;
+    let platform = CURRENT_PLATFORM.os.as_str();
     let bodies = crate::utils::hooks::HookBodies::with_fallback(source_dir, config);
     let mut any_hooks_printed = false;
 

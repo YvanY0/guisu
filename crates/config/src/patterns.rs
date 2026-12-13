@@ -39,7 +39,7 @@ impl IgnoreMatcher {
     pub fn from_ignores_toml(source_dir: &Path) -> Result<Self> {
         let config = IgnoresConfig::load(source_dir)
             .map_err(|e| crate::Error::Io(std::io::Error::other(e.to_string())))?;
-        let platform = CURRENT_PLATFORM.os;
+        let platform = CURRENT_PLATFORM.os.as_str();
 
         // Collect platform-specific patterns without cloning
         let platform_patterns: &[String] = match platform {

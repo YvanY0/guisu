@@ -32,7 +32,7 @@ use guisu_config::Config;
 /// - Loading ignore patterns from .guisu/ignores.toml fails
 /// - Reading source state fails
 pub fn run_list(source_dir: &Path, dest_dir: &Path, config: &Config) -> Result<()> {
-    let platform = CURRENT_PLATFORM.os;
+    let platform = CURRENT_PLATFORM.os.as_str();
 
     // Detect if output is to a terminal for icon auto mode
     let is_tty = std::io::stdout().is_terminal();
@@ -151,7 +151,7 @@ pub fn run_list(source_dir: &Path, dest_dir: &Path, config: &Config) -> Result<(
 ///
 /// Returns an error if loading .guisu/ignores.toml fails
 pub fn run_show(source_dir: &Path, _config: &Config, show_all: bool) -> Result<()> {
-    let platform = CURRENT_PLATFORM.os;
+    let platform = CURRENT_PLATFORM.os.as_str();
 
     // Load ignore config from source_dir/.guisu/ignores.toml
     // Note: ignores.toml is always in source_dir, not in dotfiles_dir

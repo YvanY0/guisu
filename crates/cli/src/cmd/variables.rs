@@ -154,7 +154,7 @@ fn run_impl(source_dir: &Path, config: &Config, json: bool, filter: VariableFilt
     let user_variables = if matches!(filter, VariableFilter::All | VariableFilter::UserOnly) {
         // Load variables from .guisu/variables/ directory
         let guisu_dir = source_dir.guisu_dir();
-        let platform_name = guisu_core::platform::CURRENT_PLATFORM.os;
+        let platform_name = guisu_core::platform::CURRENT_PLATFORM.os.as_str();
 
         let mut all_vars = if guisu_dir.exists() {
             guisu_config::variables::load_variables(&guisu_dir, platform_name)

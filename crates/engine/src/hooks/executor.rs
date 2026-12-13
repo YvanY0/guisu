@@ -398,7 +398,7 @@ where
         let mut abort_before: Option<i32> = None;
 
         // Get current platform
-        let platform = CURRENT_PLATFORM.os;
+        let platform = CURRENT_PLATFORM.os.as_str();
 
         // Filter and validate hooks, then group by order
         // Store skip check results to avoid recomputation in parallel execution phase

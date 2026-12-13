@@ -120,7 +120,7 @@ fn prepare_collections(
 
 /// Print the "platform / counts / names" overview used in unfiltered mode.
 fn print_overview(collections: &guisu_engine::hooks::HookCollections, use_nerd_fonts: bool) {
-    let platform = CURRENT_PLATFORM.os;
+    let platform = CURRENT_PLATFORM.os.as_str();
     println!("{} {}", "Platform:".bold(), platform.cyan());
     println!(
         "{} {}",
@@ -187,7 +187,7 @@ fn execute_and_persist(
     // last-run snapshot. Saving the filtered collection would leave hooks that
     // weren't in this run invisible to subsequent comparisons and cause them to
     // be reported as Latent forever.
-    let full_collections = HookLoader::new(source_dir, CURRENT_PLATFORM.os)
+    let full_collections = HookLoader::new(source_dir, CURRENT_PLATFORM.os.as_str())
         .load()
         .context("Failed to load full hook collection for state persistence")?;
     state
@@ -236,7 +236,7 @@ pub fn run_list(source_dir: &Path, _config: &Config, format: &str) -> Result<()>
         return Ok(());
     };
 
-    let platform = CURRENT_PLATFORM.os;
+    let platform = CURRENT_PLATFORM.os.as_str();
 
     if format == "json" {
         // JSON output
@@ -303,7 +303,7 @@ pub fn run_check(
 
     let hooks_dir = source_dir.hooks_dir();
     let has_changed = state.has_changed(&hooks_dir)?;
-    let platform = CURRENT_PLATFORM.os;
+    let platform = CURRENT_PLATFORM.os.as_str();
 
     if format == "json" {
         let json = serde_json::json!({
@@ -554,7 +554,7 @@ fn handle_hooks_stage(
     // Which hooks will actually run: platform-compatible and not a
     // already-executed `mode=once`. `mode=onchange` needs template
     // rendering, which the executor decides; selection defers to it.
-    let platform = guisu_core::platform::CURRENT_PLATFORM.os;
+    let platform = guisu_core::platform::CURRENT_PLATFORM.os.as_str();
     let active_count = stage_hooks
         .iter()
         .filter(|h| will_run(h, platform, &state.once_executed))

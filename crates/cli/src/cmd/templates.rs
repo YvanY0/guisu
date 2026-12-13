@@ -26,7 +26,7 @@ use guisu_config::Config;
 ///
 /// Currently never returns an error (Result is for future compatibility)
 pub fn run_list(source_dir: &Path, _config: &Config) -> Result<()> {
-    let platform = CURRENT_PLATFORM.os;
+    let platform = CURRENT_PLATFORM.os.as_str();
     println!(
         "{}: {}\n",
         "Templates for platform".bright_cyan().bold(),
@@ -118,7 +118,7 @@ pub fn run_show(
     template_name: &str,
     config: &Config,
 ) -> Result<()> {
-    let platform = CURRENT_PLATFORM.os;
+    let platform = CURRENT_PLATFORM.os.as_str();
 
     // Get the templates directory
     let templates_dir = source_dir.templates_dir();

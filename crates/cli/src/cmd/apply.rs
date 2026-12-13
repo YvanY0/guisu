@@ -94,7 +94,7 @@ pub(crate) fn load_all_variables(
     use guisu_config::variables;
 
     let guisu_dir = source_dir.guisu_dir();
-    let platform_name = guisu_core::platform::CURRENT_PLATFORM.os;
+    let platform_name = guisu_core::platform::CURRENT_PLATFORM.os.as_str();
 
     let guisu_variables = if guisu_dir.exists() {
         variables::load_variables(&guisu_dir, platform_name)

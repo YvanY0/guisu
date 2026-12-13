@@ -225,7 +225,7 @@ impl TemplateContext {
         config: &guisu_config::Config,
     ) -> Result<Self, guisu_config::Error> {
         let guisu_dir = source_dir.join(".guisu");
-        let platform_name = guisu_core::platform::CURRENT_PLATFORM.os;
+        let platform_name = guisu_core::platform::CURRENT_PLATFORM.os.as_str();
 
         // Load variables from .guisu/variables/ directory
         let guisu_variables = if guisu_dir.exists() {
@@ -811,7 +811,7 @@ shared = "from_file"
         fs::write(variables_dir.join("common.toml"), common_toml).unwrap();
 
         // Create platform-specific variable
-        let platform_name = guisu_core::platform::CURRENT_PLATFORM.os;
+        let platform_name = guisu_core::platform::CURRENT_PLATFORM.os.as_str();
         let platform_dir = variables_dir.join(platform_name);
         fs::create_dir_all(&platform_dir).unwrap();
 
