@@ -2,7 +2,7 @@
 //!
 //! Display current guisu status information.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Args;
 use owo_colors::OwoColorize;
 use std::path::{Path, PathBuf};
@@ -602,7 +602,7 @@ fn validate_configuration(source_dir: &Path, config_file: Option<&Path>) -> Resu
         // An explicit path is validated by loading it; a missing file errors there.
         return crate::load_config_with_template_support(Some(path), source_dir, None)
             .map(|_| ())
-            .map_err(|e| anyhow::anyhow!("Configuration validation failed: {e}"));
+            .context("Configuration validation failed");
     }
 
     // Check if .guisu.toml or .guisu.toml.j2 exists
@@ -619,7 +619,7 @@ fn validate_configuration(source_dir: &Path, config_file: Option<&Path>) -> Resu
 
     // Try to load config to validate it
     crate::load_config_with_template_support(None, source_dir, None)
-        .map_err(|e| anyhow::anyhow!("Configuration validation failed: {e}"))?;
+        .context("Configuration validation failed")?;
 
     Ok(())
 }

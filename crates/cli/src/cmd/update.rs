@@ -321,7 +321,7 @@ fn perform_rebase(repo: &Repository, fetch_commit: &AnnotatedCommit) -> Result<(
 
     let branch_name = head
         .shorthand()
-        .map_err(|e| anyhow!("Failed to get branch name: {e}"))?
+        .context("Failed to get branch name")?
         .to_owned();
 
     debug!(branch = %branch_name, "Starting rebase");

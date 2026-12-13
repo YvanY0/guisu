@@ -833,7 +833,7 @@ pub(crate) fn load_config_with_template_support(
         }
 
         return guisu_config::Config::load_with_variables(Some(path), source_dir)
-            .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"));
+            .context("Failed to load config");
     }
 
     let toml_path = source_dir.join(".guisu.toml");
@@ -842,7 +842,7 @@ pub(crate) fn load_config_with_template_support(
     // If .guisu.toml exists, use the standard loader
     if toml_path.exists() {
         return guisu_config::Config::load_with_variables(None, source_dir)
-            .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"));
+            .context("Failed to load config");
     }
 
     // If .guisu.toml.j2 exists, render it (with optional database caching)
@@ -909,7 +909,7 @@ fn load_rendered_config(
     // Parse the rendered TOML and merge platform variables and ignores from
     // the source directory.
     guisu_config::Config::from_toml_str_with_variables(&rendered_toml, source_dir)
-        .map_err(|e| anyhow::anyhow!("Failed to parse rendered config: {e}"))
+        .context("Failed to parse rendered config")
 }
 
 /// Render config template with minimal context (system variables only)
@@ -945,7 +945,7 @@ fn render_config_template(source_dir: &std::path::Path, template_content: &str) 
     // Render the template
     engine
         .render_str(template_content, &context)
-        .map_err(|e| anyhow::anyhow!("Failed to render .guisu.toml.j2 template: {e}"))
+        .context("Failed to render .guisu.toml.j2 template")
 }
 
 /// Create a template engine with common configuration (crate-internal use only)
