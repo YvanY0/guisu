@@ -91,7 +91,9 @@ fn main() -> std::process::ExitCode {
     let cli = guisu::Cli::parse();
 
     match guisu::run(cli) {
-        Ok(()) => std::process::ExitCode::from(0),
+        // The command reports its own outcome through the exit code, so
+        // `run` returning normally does not mean success.
+        Ok(exit_code) => exit_code,
         Err(e) => {
             // A hook script that failed reported the problem itself, so
             // the framework only signals the failure through the exit

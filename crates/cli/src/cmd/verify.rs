@@ -146,8 +146,8 @@ impl Command for VerifyCommand {
     /// so that "found drift" becomes a non-zero exit code without abusing
     /// the `Result::Err` channel — which is reserved for actual engine
     /// failures.
-    fn exit_code(&self, output: &Self::Output) -> i32 {
-        i32::from(!*output)
+    fn exit_code(&self, output: &Self::Output) -> u8 {
+        u8::from(!*output)
     }
 }
 

@@ -31,7 +31,7 @@ pub trait Command {
     /// Default `0`. Commands whose semantic outcome is "fail" rather
     /// than "error" (e.g. `guisu verify` finding drift) override this
     /// to translate their `Output` into a non-zero exit code.
-    fn exit_code(&self, _output: &Self::Output) -> i32 {
+    fn exit_code(&self, _output: &Self::Output) -> u8 {
         0
     }
 }

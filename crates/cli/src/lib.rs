@@ -20,6 +20,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use command::Command;
 use common::RuntimeContext;
@@ -467,20 +468,22 @@ fn handle_apply_command(
     Ok(())
 }
 
-/// Execute the command based on the command type
-#[allow(clippy::too_many_lines)]
 /// Run a leaf command: invoke `execute`, then translate the `Output`
-/// into a process exit code via `Command::exit_code`. Errors propagate
-/// to the caller via `?`; successes call `std::process::exit(code)` and
-/// therefore never return.
-fn dispatch_leaf(cmd: &impl command::Command, context: &mut RuntimeContext) -> Result<()> {
+/// into a process exit code via `Command::exit_code`.
+///
+/// The exit code is returned rather than passed to `std::process::exit`,
+/// so the destructors still run: the state database is closed properly and
+/// anything still buffered is flushed.
+fn dispatch_leaf(cmd: &impl command::Command, context: &mut RuntimeContext) -> Result<ExitCode> {
     match cmd.execute(context) {
-        Ok(output) => std::process::exit(cmd.exit_code(&output)),
+        Ok(output) => Ok(ExitCode::from(cmd.exit_code(&output))),
         Err(e) => Err(e),
     }
 }
 
-fn execute_command(command: Commands, context: &mut RuntimeContext) -> Result<()> {
+/// Execute the command based on the command type
+#[allow(clippy::too_many_lines)]
+fn execute_command(command: Commands, context: &mut RuntimeContext) -> Result<ExitCode> {
     // Leaf commands are routed through `dispatch_leaf` which calls
     // `Command::exit_code` to translate the command's `Output` into a
     // process exit code. This separates "command ran successfully and
@@ -495,100 +498,111 @@ fn execute_command(command: Commands, context: &mut RuntimeContext) -> Result<()
         Commands::Completion(_) => {
             unreachable!("Completion command already handled above")
         }
-        Commands::Add(add_cmd) => dispatch_leaf(&add_cmd, context)?,
+        Commands::Add(add_cmd) => dispatch_leaf(&add_cmd, context),
         Commands::Apply(mut apply_cmd) => {
             // Apply runs hooks before/after `execute` and prints a
             // summary, so it has its own wrapper rather than going
             // through `dispatch_leaf`. Its default `exit_code` (0) is
             // already what we want.
             handle_apply_command(&mut apply_cmd, &mut *context)?;
+            Ok(ExitCode::SUCCESS)
         }
-        Commands::Diff(diff_cmd) => dispatch_leaf(&diff_cmd, context)?,
-        Commands::Age(age_cmd) => match age_cmd {
-            AgeCommands::Generate { output } => {
-                cmd::age::generate(output, &context.config)?;
-            }
-            AgeCommands::Show => {
-                cmd::age::show(&context.config)?;
-            }
-            AgeCommands::Encrypt {
-                value,
-                interactive,
-                recipients,
-            } => {
-                cmd::age::encrypt(value, interactive, &recipients, &context.config)?;
-            }
-            AgeCommands::Decrypt { value } => {
-                cmd::age::decrypt(&value, &context.config)?;
-            }
-            AgeCommands::Migrate {
-                new_identities,
-                dry_run,
-                yes,
-            } => {
-                cmd::age::migrate(
-                    context.source_dir(),
-                    &context.config,
-                    &new_identities,
+        Commands::Diff(diff_cmd) => dispatch_leaf(&diff_cmd, context),
+        Commands::Age(age_cmd) => {
+            match age_cmd {
+                AgeCommands::Generate { output } => {
+                    cmd::age::generate(output, &context.config)?;
+                }
+                AgeCommands::Show => {
+                    cmd::age::show(&context.config)?;
+                }
+                AgeCommands::Encrypt {
+                    value,
+                    interactive,
+                    recipients,
+                } => {
+                    cmd::age::encrypt(value, interactive, &recipients, &context.config)?;
+                }
+                AgeCommands::Decrypt { value } => {
+                    cmd::age::decrypt(&value, &context.config)?;
+                }
+                AgeCommands::Migrate {
+                    new_identities,
                     dry_run,
                     yes,
-                )?;
+                } => {
+                    cmd::age::migrate(
+                        context.source_dir(),
+                        &context.config,
+                        &new_identities,
+                        dry_run,
+                        yes,
+                    )?;
+                }
             }
-        },
-        Commands::Status(status_cmd) => dispatch_leaf(&status_cmd, context)?,
-        Commands::Cat(cat_cmd) => dispatch_leaf(&cat_cmd, context)?,
-        Commands::Edit(edit_cmd) => dispatch_leaf(&edit_cmd, context)?,
-        Commands::Ignored(ignored_cmd) => match ignored_cmd {
-            IgnoredCommands::List => {
-                cmd::ignored::run_list(
-                    context.source_dir(),
-                    context.dest_dir().as_path(),
-                    &context.config,
-                )?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Commands::Status(status_cmd) => dispatch_leaf(&status_cmd, context),
+        Commands::Cat(cat_cmd) => dispatch_leaf(&cat_cmd, context),
+        Commands::Edit(edit_cmd) => dispatch_leaf(&edit_cmd, context),
+        Commands::Ignored(ignored_cmd) => {
+            match ignored_cmd {
+                IgnoredCommands::List => {
+                    cmd::ignored::run_list(
+                        context.source_dir(),
+                        context.dest_dir().as_path(),
+                        &context.config,
+                    )?;
+                }
+                IgnoredCommands::Rules { all } => {
+                    cmd::ignored::run_show(context.source_dir(), &context.config, all)?;
+                }
             }
-            IgnoredCommands::Rules { all } => {
-                cmd::ignored::run_show(context.source_dir(), &context.config, all)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Commands::Templates(templates_cmd) => {
+            match templates_cmd {
+                TemplatesCommands::List => {
+                    cmd::templates::run_list(context.source_dir(), &context.config)?;
+                }
+                TemplatesCommands::Show { name } => {
+                    cmd::templates::run_show(
+                        context.source_dir(),
+                        context.dest_dir().as_path(),
+                        &name,
+                        &context.config,
+                    )?;
+                }
             }
-        },
-        Commands::Templates(templates_cmd) => match templates_cmd {
-            TemplatesCommands::List => {
-                cmd::templates::run_list(context.source_dir(), &context.config)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Commands::Update(update_cmd) => dispatch_leaf(&update_cmd, context),
+        Commands::Info(info_cmd) => dispatch_leaf(&info_cmd, context),
+        Commands::Variables(vars_cmd) => dispatch_leaf(&vars_cmd, context),
+        Commands::Hooks(hooks_cmd) => {
+            match hooks_cmd {
+                HooksCommands::Run { yes, hook } => {
+                    let config = context.config.clone();
+                    let source_dir = context.source_dir().to_path_buf();
+                    cmd::hooks::run_hooks(
+                        &source_dir,
+                        &config,
+                        context.database_mut(),
+                        yes,
+                        hook.as_deref(),
+                    )?;
+                }
+                HooksCommands::List { format } => {
+                    cmd::hooks::run_list(context.source_dir(), &context.config, &format)?;
+                }
+                HooksCommands::Show { name } => {
+                    cmd::hooks::run_show(context.source_dir(), &context.config, &name)?;
+                }
             }
-            TemplatesCommands::Show { name } => {
-                cmd::templates::run_show(
-                    context.source_dir(),
-                    context.dest_dir().as_path(),
-                    &name,
-                    &context.config,
-                )?;
-            }
-        },
-        Commands::Update(update_cmd) => dispatch_leaf(&update_cmd, context)?,
-        Commands::Info(info_cmd) => dispatch_leaf(&info_cmd, context)?,
-        Commands::Variables(vars_cmd) => dispatch_leaf(&vars_cmd, context)?,
-        Commands::Hooks(hooks_cmd) => match hooks_cmd {
-            HooksCommands::Run { yes, hook } => {
-                let config = context.config.clone();
-                let source_dir = context.source_dir().to_path_buf();
-                cmd::hooks::run_hooks(
-                    &source_dir,
-                    &config,
-                    context.database_mut(),
-                    yes,
-                    hook.as_deref(),
-                )?;
-            }
-            HooksCommands::List { format } => {
-                cmd::hooks::run_list(context.source_dir(), &context.config, &format)?;
-            }
-            HooksCommands::Show { name } => {
-                cmd::hooks::run_show(context.source_dir(), &context.config, &name)?;
-            }
-        },
-        Commands::Verify(verify_cmd) => dispatch_leaf(&verify_cmd, context)?,
+            Ok(ExitCode::SUCCESS)
+        }
+        Commands::Verify(verify_cmd) => dispatch_leaf(&verify_cmd, context),
     }
-
-    Ok(())
 }
 
 /// Run the requested CLI command.
@@ -600,7 +614,7 @@ fn execute_command(command: Commands, context: &mut RuntimeContext) -> Result<()
 /// use guisu::{Cli, run};
 ///
 /// let cli = Cli::parse_from(["guisu", "--verbose", "--log-file", "debug.log", "status"]);
-/// run(cli)?;
+/// let exit_code = run(cli)?;
 /// # Ok::<(), anyhow::Error>(())
 /// ```
 ///
@@ -611,7 +625,12 @@ fn execute_command(command: Commands, context: &mut RuntimeContext) -> Result<()
 /// - Configuration loading fails
 /// - Source or destination directories cannot be determined
 /// - Command execution fails
-pub fn run(cli: Cli) -> Result<()> {
+///
+/// # Returns
+///
+/// The exit code the process should exit with. A command that ran but
+/// found drift reports it through the code, not through an error.
+pub fn run(cli: Cli) -> Result<ExitCode> {
     // Initialize logging based on verbosity
     crate::logging::init(cli.verbose, cli.log_file.as_deref())?;
 
@@ -632,7 +651,7 @@ pub fn run(cli: Cli) -> Result<()> {
         recurse_submodules,
     } = cli.command
     {
-        return handle_init_command(
+        handle_init_command(
             path_or_repo.as_ref(),
             custom_source.as_ref(),
             depth,
@@ -642,14 +661,16 @@ pub fn run(cli: Cli) -> Result<()> {
             apply,
             &dest_dir,
             cli.config.as_deref(),
-        );
+        )?;
+        return Ok(ExitCode::SUCCESS);
     }
 
     // Handle completion command separately (doesn't need config, source
     // directory, database, or any RuntimeContext). It must work on a
     // fresh machine with no .guisu.toml.
     if let Commands::Completion(completion_cmd) = cli.command {
-        return completion_cmd.run();
+        completion_cmd.run()?;
+        return Ok(ExitCode::SUCCESS);
     }
 
     // For all other commands, create database first to enable config caching

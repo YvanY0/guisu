@@ -49,9 +49,25 @@ use std::path::{Path, PathBuf};
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct AbsPath(PathBuf);
+
+/// Deserializing validates the invariant.
+///
+/// `#[serde(transparent)]` would forward straight to `PathBuf`, which
+/// accepts a relative path. An `AbsPath` that is not absolute is exactly
+/// the mistake the type exists to prevent, so it is rejected here rather
+/// than handed out.
+impl<'de> Deserialize<'de> for AbsPath {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let path = PathBuf::deserialize(deserializer)?;
+        AbsPath::new(path).map_err(serde::de::Error::custom)
+    }
+}
 
 impl AbsPath {
     /// Create a new `AbsPath` from a `PathBuf`
@@ -255,9 +271,20 @@ impl AbsPath {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct RelPath(PathBuf);
+
+/// Deserializing validates the invariant. See [`AbsPath`].
+impl<'de> Deserialize<'de> for RelPath {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let path = PathBuf::deserialize(deserializer)?;
+        RelPath::new(path).map_err(serde::de::Error::custom)
+    }
+}
 
 impl RelPath {
     /// Create a new `RelPath` from a `PathBuf`
@@ -348,9 +375,20 @@ impl RelPath {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct SourceRelPath(PathBuf);
+
+/// Deserializing validates the invariant. See [`AbsPath`].
+impl<'de> Deserialize<'de> for SourceRelPath {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let path = PathBuf::deserialize(deserializer)?;
+        SourceRelPath::new(path).map_err(serde::de::Error::custom)
+    }
+}
 
 impl SourceRelPath {
     /// Create a new `SourceRelPath` from a `PathBuf`
@@ -714,6 +752,39 @@ mod tests {
         let deserialized: SourceRelPath = serde_json::from_str(&json).expect("Deserialize failed");
 
         assert_eq!(src, deserialized);
+    }
+
+    #[test]
+    fn test_abspath_deserialize_rejects_a_relative_path() {
+        // `#[serde(transparent)]` on the derive forwards to `PathBuf`, which
+        // accepts anything. Deserializing must not hand out an `AbsPath`
+        // that is not absolute.
+        let result = serde_json::from_str::<AbsPath>("\"relative/path\"");
+
+        assert!(
+            result.is_err(),
+            "a relative path must not deserialize into an AbsPath"
+        );
+    }
+
+    #[test]
+    fn test_relpath_deserialize_rejects_an_absolute_path() {
+        let result = serde_json::from_str::<RelPath>("\"/absolute/path\"");
+
+        assert!(
+            result.is_err(),
+            "an absolute path must not deserialize into a RelPath"
+        );
+    }
+
+    #[test]
+    fn test_sourcerelpath_deserialize_rejects_an_absolute_path() {
+        let result = serde_json::from_str::<SourceRelPath>("\"/absolute/path\"");
+
+        assert!(
+            result.is_err(),
+            "an absolute path must not deserialize into a SourceRelPath"
+        );
     }
 
     #[test]
