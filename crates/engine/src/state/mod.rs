@@ -380,6 +380,21 @@ impl DestinationState {
             .expect("entry was just inserted into cache"))
     }
 
+    /// Read the current state of a file without caching it.
+    ///
+    /// The cached [`DestinationState::read`] is for callers that look the
+    /// same path up repeatedly. In a pass over distinct paths the cache
+    /// only adds a lookup, and sharing one cache between threads means
+    /// holding a lock across the file read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be read from the filesystem (e.g., permission denied, I/O error)
+    pub fn read_uncached<S: System>(&self, path: &RelPath, system: &S) -> Result<DestEntry> {
+        let abs_path = self.root.join(path);
+        Self::read_entry(path, &abs_path, system)
+    }
+
     /// Extract file mode from metadata (Unix-specific)
     #[cfg(unix)]
     #[allow(clippy::unnecessary_wraps)]

@@ -7,7 +7,7 @@ use clap::Args;
 use guisu_core::path::AbsPath;
 use guisu_engine::adapters::crypto::CryptoDecryptorAdapter;
 use guisu_engine::adapters::template::TemplateRendererAdapter;
-use guisu_engine::entry::{SourceEntry, TargetEntry};
+use guisu_engine::entry::TargetEntry;
 use guisu_engine::hooks::display_script_name;
 use guisu_engine::processor::ContentProcessor;
 use guisu_engine::state::{PersistentState, SourceState, TargetState};
@@ -131,102 +131,6 @@ fn handle_file_processing_error<E: std::fmt::Display>(
     }
 }
 
-/// Build target state by processing source entries
-#[allow(clippy::too_many_arguments)]
-fn build_diff_target_state(
-    source_state: &SourceState,
-    filter_paths: Option<&Vec<guisu_core::path::RelPath>>,
-    ignore_matcher: &guisu_config::IgnoreMatcher,
-    processor: &ContentProcessor<CryptoDecryptorAdapter, TemplateRendererAdapter>,
-    template_ctx_value: &serde_json::Value,
-    identities: &[guisu_crypto::Identity],
-    shown_decryption_error: &std::sync::Arc<std::sync::atomic::AtomicBool>,
-    config: &Config,
-) -> TargetState {
-    let mut target_state = TargetState::new();
-
-    for source_entry in source_state.entries() {
-        let target_path = source_entry.target_path();
-
-        // Skip if file is ignored
-        if ignore_matcher.is_ignored(target_path.as_path(), source_entry.is_directory()) {
-            continue;
-        }
-
-        // If filtering, skip entries not in the filter
-        if let Some(filter) = filter_paths
-            && !path_matches_any_filter(target_path, filter)
-        {
-            continue;
-        }
-
-        // Process this entry manually to handle errors gracefully
-        match source_entry {
-            SourceEntry::File {
-                source_path,
-                target_path,
-                attributes,
-            } => {
-                let abs_source_path = source_state.source_file_path(source_path);
-                match processor.process_file(&abs_source_path, attributes, template_ctx_value) {
-                    Ok(mut content) => {
-                        // Decrypt inline age: values (sops-like behavior)
-                        if !identities.is_empty()
-                            && let Ok(content_str) = String::from_utf8(content.clone())
-                            && content_str.contains("age:")
-                            && let Ok(decrypted) =
-                                guisu_crypto::decrypt_file_content(&content_str, identities)
-                        {
-                            content = decrypted.into_bytes();
-                        }
-
-                        let mode = attributes.mode();
-                        let content_hash = guisu_engine::hash_content(&content);
-                        target_state.add(TargetEntry::File {
-                            path: target_path.clone(),
-                            content,
-                            content_hash,
-                            mode,
-                        });
-                    }
-                    Err(e) => {
-                        handle_file_processing_error(
-                            &e,
-                            target_path,
-                            identities,
-                            shown_decryption_error,
-                            config,
-                        );
-                    }
-                }
-            }
-            SourceEntry::Directory {
-                source_path: _,
-                target_path,
-                attributes,
-            } => {
-                let mode = attributes.mode();
-                target_state.add(TargetEntry::Directory {
-                    path: target_path.clone(),
-                    mode,
-                });
-            }
-            SourceEntry::Symlink {
-                source_path: _,
-                target_path,
-                link_target,
-            } => {
-                target_state.add(TargetEntry::Symlink {
-                    path: target_path.clone(),
-                    target: link_target.clone(),
-                });
-            }
-        }
-    }
-
-    target_state
-}
-
 /// Generate diff outputs in parallel
 fn generate_diff_outputs(
     target_state: &TargetState,
@@ -237,9 +141,15 @@ fn generate_diff_outputs(
     config: &Config,
     formatter: &PathFormatter,
 ) -> Vec<String> {
-    target_state
-        .entries()
-        .par_bridge()
+    // Sort by path before the parallel pass. The target state is a hash
+    // map, so its iteration order changes between runs, and a diff that
+    // lists the same files in a different order on every invocation is
+    // impossible to read.
+    let mut entries: Vec<&TargetEntry> = target_state.entries().collect();
+    entries.sort_by(|a, b| a.path().cmp(b.path()));
+
+    entries
+        .into_par_iter()
         .filter_map(|entry| {
             // Skip directories, symlinks, and remove entries - only diff files
             if !matches!(entry, TargetEntry::File { .. }) {
@@ -306,8 +216,13 @@ fn build_interactive_file_diffs(
     metadata: &guisu_engine::state::Metadata,
     dest_abs: &AbsPath,
 ) -> Vec<crate::ui::FileDiff> {
-    target_state
-        .entries()
+    // Sorted by path, for the same reason as `generate_diff_outputs`: the
+    // target state's iteration order is not stable.
+    let mut entries: Vec<&TargetEntry> = target_state.entries().collect();
+    entries.sort_by(|a, b| a.path().cmp(b.path()));
+
+    entries
+        .into_iter()
         .filter_map(|entry| {
             if !matches!(entry, TargetEntry::File { .. }) {
                 return None;
@@ -496,15 +411,22 @@ fn run_impl(
     let template_ctx_value =
         serde_json::to_value(&template_context).context("Failed to serialize template context")?;
 
-    let target_state = build_diff_target_state(
+    let target_state = crate::target_state::build_target_state(
         &source_state,
-        filter_paths.as_ref(),
-        &ignore_matcher,
         &processor,
         &template_ctx_value,
+        filter_paths.as_ref(),
+        &ignore_matcher,
         &identities,
-        &shown_decryption_error,
-        config,
+        |target_path, e| {
+            handle_file_processing_error(
+                e,
+                target_path,
+                &identities,
+                &shown_decryption_error,
+                config,
+            );
+        },
     );
 
     // All path-formatting decisions flow through this one formatter.

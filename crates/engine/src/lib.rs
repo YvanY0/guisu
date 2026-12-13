@@ -37,8 +37,8 @@ pub use entry::{SourceEntry, TargetEntry};
 
 // Re-export database functions (module is pub(crate))
 pub use database::{
-    delete_config_metadata, get_config_metadata, get_db_path, get_entry_state,
-    save_config_metadata, save_entry_state, save_entry_states_batch,
+    delete_config_metadata, get_all_entry_states, get_config_metadata, get_db_path,
+    get_entry_state, save_config_metadata, save_entry_state, save_entry_states_batch,
 };
 
 // Re-export hash functions (module is pub(crate))

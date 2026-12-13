@@ -162,93 +162,6 @@ impl Command for StatusCommand {
     }
 }
 
-/// Build target state from source state for status command
-fn build_status_target_state(
-    source_state: &SourceState,
-    processor: &ContentProcessor<CryptoDecryptorAdapter, TemplateRendererAdapter>,
-    template_ctx_value: &serde_json::Value,
-    filter_paths: Option<&Vec<RelPath>>,
-    identities: &[guisu_crypto::Identity],
-) -> TargetState {
-    use guisu_engine::entry::SourceEntry;
-
-    let mut target_state = TargetState::new();
-
-    for source_entry in source_state.entries() {
-        let target_path = source_entry.target_path();
-
-        // If filtering, skip entries not in the filter
-        if let Some(filter) = filter_paths
-            && !path_matches_any_filter(target_path, filter)
-        {
-            continue;
-        }
-
-        // Process this entry manually to handle errors gracefully
-        match source_entry {
-            SourceEntry::File {
-                source_path,
-                target_path,
-                attributes,
-            } => {
-                let abs_source_path = source_state.source_file_path(source_path);
-                match processor.process_file(&abs_source_path, attributes, template_ctx_value) {
-                    Ok(mut content) => {
-                        // Decrypt inline age: values (sops-like behavior)
-                        if !identities.is_empty()
-                            && let Ok(content_str) = String::from_utf8(content.clone())
-                            && content_str.contains("age:")
-                            && let Ok(decrypted) =
-                                guisu_crypto::decrypt_file_content(&content_str, identities)
-                        {
-                            content = decrypted.into_bytes();
-                        }
-
-                        let mode = attributes.mode();
-                        let content_hash = guisu_engine::hash_content(&content);
-                        target_state.add(TargetEntry::File {
-                            path: target_path.clone(),
-                            content,
-                            content_hash,
-                            mode,
-                        });
-                    }
-                    Err(e) => {
-                        debug!(
-                            "Warning: Failed to process {}: {}",
-                            target_path.as_path().display(),
-                            e
-                        );
-                    }
-                }
-            }
-            SourceEntry::Directory {
-                source_path: _,
-                target_path,
-                attributes,
-            } => {
-                let mode = attributes.mode();
-                target_state.add(TargetEntry::Directory {
-                    path: target_path.clone(),
-                    mode,
-                });
-            }
-            SourceEntry::Symlink {
-                source_path: _,
-                target_path,
-                link_target,
-            } => {
-                target_state.add(TargetEntry::Symlink {
-                    path: target_path.clone(),
-                    target: link_target.clone(),
-                });
-            }
-        }
-    }
-
-    target_state
-}
-
 /// Run the status command implementation
 #[allow(clippy::too_many_arguments)]
 fn run_impl(
@@ -347,24 +260,38 @@ fn run_impl(
     let template_ctx_value =
         serde_json::to_value(&template_context).context("Failed to serialize template context")?;
 
-    let target_state = build_status_target_state(
+    let target_state = crate::target_state::build_target_state(
         &source_state,
         &processor,
         &template_ctx_value,
         filter_paths.as_ref(),
+        &ignore_matcher,
         &identities,
+        |target_path, e| {
+            debug!(
+                "Warning: Failed to process {}: {}",
+                target_path.as_path().display(),
+                e
+            );
+        },
     );
 
     // Read destination state
-    let mut dest_state = DestinationState::new(dest_abs.to_owned());
+    let dest_state = DestinationState::new(dest_abs.to_owned());
     let system = RealSystem;
+
+    // Read the last-applied states in one go. The old code opened a
+    // database transaction per file, inside the lock that serialized the
+    // whole pass.
+    let base_states = guisu_engine::get_all_entry_states(database)
+        .context("Failed to read the state database")?;
 
     // Collect file information
     let file_infos = collect_file_info(CollectParams {
-        database,
+        base_states: &base_states,
         source_state: &source_state,
         target_state: &target_state,
-        dest_state: &mut dest_state,
+        dest_state: &dest_state,
         system: &system,
         dest_root: dest_abs,
         metadata: &metadata,
@@ -397,11 +324,12 @@ fn run_impl(
 }
 
 /// Parameters for collecting file information
+#[derive(Clone, Copy)]
 struct CollectParams<'a> {
-    database: &'a mut dyn guisu_engine::state::PersistentState,
+    base_states: &'a std::collections::HashMap<String, guisu_engine::state::EntryState>,
     source_state: &'a SourceState,
     target_state: &'a TargetState,
-    dest_state: &'a mut DestinationState,
+    dest_state: &'a DestinationState,
     system: &'a RealSystem,
     dest_root: &'a AbsPath,
     metadata: &'a guisu_engine::state::Metadata,
@@ -461,23 +389,21 @@ mod format_display_path_tests {
 
 /// Determine file status based on three-way comparison
 fn determine_entry_status(
-    database: &mut dyn guisu_engine::state::PersistentState,
+    base_state: Option<&guisu_engine::state::EntryState>,
     target_entry: &TargetEntry,
     dest_entry: &guisu_engine::entry::DestEntry,
-    path_str: &str,
 ) -> FileStatus {
     use guisu_engine::entry::TargetEntry;
 
-    // Get the base state from database (last applied state)
-    let base_state = guisu_engine::get_entry_state(database, path_str)
-        .ok()
-        .flatten();
-
     match target_entry {
-        TargetEntry::File { content, mode, .. } => {
-            // Compute hashes for three-way comparison
+        TargetEntry::File {
+            content_hash, mode, ..
+        } => {
+            // Compute hashes for three-way comparison. The target entry
+            // already carries the hash of its content, so there is no need
+            // to hash it a second time.
             use guisu_engine::state::hash_data;
-            let source_hash = hash_data(content);
+            let source_hash = content_hash;
             let dest_hash = dest_entry.content.as_ref().map(|c| hash_data(c));
 
             // Check mode matches
@@ -491,7 +417,7 @@ fn determine_entry_status(
             let dest_hash_vec = dest_hash.unwrap_or_default();
             let base_hash = base_state.as_ref().map(|s| s.content_hash.as_slice());
 
-            let comparison_result = compare_three_way(&source_hash, &dest_hash_vec, base_hash);
+            let comparison_result = compare_three_way(source_hash, &dest_hash_vec, base_hash);
 
             // Map comparison result to file status
             match comparison_result {
@@ -531,9 +457,9 @@ fn determine_entry_status(
 /// Process a single entry for status display
 #[allow(clippy::too_many_arguments)]
 fn process_entry_for_status(
-    database: &mut dyn guisu_engine::state::PersistentState,
     entry: &guisu_engine::entry::SourceEntry,
-    dest_state_mutex: &std::sync::Mutex<&mut DestinationState>,
+    base_states: &std::collections::HashMap<String, guisu_engine::state::EntryState>,
+    dest_state: &DestinationState,
     target_state: &TargetState,
     system: &RealSystem,
     dest_root: &AbsPath,
@@ -560,24 +486,17 @@ fn process_entry_for_status(
 
     let path_str = target_path.to_string();
 
-    // Read destination entry (thread-safe via mutex)
-    let dest_entry = {
-        let mut dest_state = dest_state_mutex
-            .lock()
-            .expect("Destination state mutex poisoned");
-        match dest_state
-            .read(target_path, system)
-            .context("Failed to read destination state")
-        {
-            Ok(entry) => entry.clone(), // Clone to release the lock quickly
-            Err(e) => {
-                debug!(
-                    "Failed to read destination state for {}: {}",
-                    target_path.as_path().display(),
-                    e
-                );
-                return None;
-            }
+    // Read the destination entry. No lock is involved: every worker reads
+    // its own path.
+    let dest_entry = match dest_state.read_uncached(target_path, system) {
+        Ok(entry) => entry,
+        Err(e) => {
+            debug!(
+                "Failed to read destination state for {}: {}",
+                target_path.as_path().display(),
+                e
+            );
+            return None;
         }
     };
 
@@ -613,7 +532,7 @@ fn process_entry_for_status(
             return None;
         };
 
-        determine_entry_status(database, target_entry, &dest_entry, &path_str)
+        determine_entry_status(base_states.get(&path_str), target_entry, &dest_entry)
     };
 
     // Format path for display
@@ -628,11 +547,9 @@ fn process_entry_for_status(
 
 /// Collect file information from source and destination states
 fn collect_file_info(params: CollectParams) -> Vec<FileInfo> {
-    use std::sync::Mutex;
-
     // Destructure params to avoid partial move issues
     let CollectParams {
-        database,
+        base_states,
         source_state,
         target_state,
         dest_state,
@@ -644,23 +561,21 @@ fn collect_file_info(params: CollectParams) -> Vec<FileInfo> {
         absolute_paths,
     } = params;
 
-    // Wrap dest_state and database in Mutexes for thread-safe access during
-    // parallel processing. The cache mutations and database reads are
-    // serialized, but hash computation (CPU-intensive) is still parallel.
-    let dest_state_mutex = Mutex::new(dest_state);
-    let database_mutex = Mutex::new(database);
-
-    // Use parallel processing for file info collection
+    // Use parallel processing for file info collection.
+    //
+    // Nothing here is shared mutably: the last-applied states were read
+    // from the database in one go, and every worker reads its own
+    // destination file. The previous version held a mutex across the whole
+    // per-entry body, which serialized the entire pass behind a lock that
+    // the comment claimed was only held "briefly".
     let files: Vec<FileInfo> = source_state
         .entries()
         .par_bridge()
         .filter_map(|entry| {
-            // Lock the database briefly for each entry's read.
-            let mut database = database_mutex.lock().expect("database mutex poisoned");
             process_entry_for_status(
-                *database,
                 entry,
-                &dest_state_mutex,
+                base_states,
+                dest_state,
                 target_state,
                 system,
                 dest_root,

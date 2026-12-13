@@ -10,6 +10,7 @@ pub(crate) mod conflict;
 pub(crate) mod error;
 pub(crate) mod logging;
 pub(crate) mod stats;
+pub(crate) mod target_state;
 pub mod ui;
 pub(crate) mod utils;
 
