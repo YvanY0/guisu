@@ -252,26 +252,25 @@ impl ConflictHandler {
         let actual_content = fs::read(dest_path.as_path())
             .with_context(|| format!("Failed to read destination file: {dest_path}"))?;
 
-        // Decrypt inline age: values in target_content before hashing (to match status behavior)
-        let target_content_decrypted = if identities.is_empty() {
-            target_content.clone()
-        } else if let Ok(content_str) = String::from_utf8(target_content.clone()) {
-            if content_str.contains("age:") {
-                if let Ok(decrypted) = guisu_crypto::decrypt_file_content(&content_str, identities)
-                {
-                    decrypted.into_bytes()
-                } else {
-                    target_content.clone()
-                }
-            } else {
-                target_content.clone()
-            }
+        // Decrypt inline age: values in target_content before hashing (to match status behavior).
+        // The content is borrowed, not copied: the previous version cloned
+        // the whole file four times over to look for the `age:` marker.
+        let decrypted = if identities.is_empty() {
+            None
         } else {
-            target_content.clone()
+            std::str::from_utf8(target_content)
+                .ok()
+                .filter(|content_str| content_str.contains("age:"))
+                .and_then(|content_str| {
+                    guisu_crypto::decrypt_file_content(content_str, identities).ok()
+                })
         };
 
         // Compute hashes for three-way comparison
-        let target_hash = guisu_engine::hash_content(&target_content_decrypted);
+        let target_hash = match &decrypted {
+            Some(decrypted) => guisu_engine::hash_content(decrypted.as_bytes()),
+            None => guisu_engine::hash_content(target_content),
+        };
         let actual_hash = guisu_engine::hash_content(&actual_content);
 
         // Use the unified three-way comparison function
