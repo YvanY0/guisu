@@ -39,9 +39,12 @@ fn prepare_recipients(recipients: &[Recipient]) -> Vec<Box<dyn age::Recipient + 
 }
 
 /// Helper to convert age errors to our Error type
+///
+/// The cause is kept as a source instead of being formatted into the
+/// message, so the chain survives to the user.
 #[inline]
-fn age_error<E: std::fmt::Display>(e: E) -> Error {
-    Error::Age(e.to_string())
+fn age_error(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
+    Error::age("Age operation failed").with_source(e)
 }
 
 /// Helper to map age decryption errors to our Error type
@@ -81,7 +84,7 @@ fn map_decrypt_error(e: age::DecryptError) -> Error {
 
         // `DecryptError` is #[non_exhaustive]; surface any future/unhandled
         // variant (e.g. plugin errors we don't enable) with its own message.
-        other => Error::Age(other.to_string()),
+        other => Error::age("Unrecognised age decryption error").with_source(other),
     }
 }
 
@@ -129,7 +132,7 @@ pub fn encrypt(data: &[u8], recipients: &[Recipient]) -> Result<Vec<u8>> {
         .collect();
 
     let encryptor = age::Encryptor::with_recipients(recipient_refs.into_iter())
-        .map_err(|_| Error::Age("Failed to create encryptor with recipients".to_owned()))?;
+        .map_err(|e| Error::age("Failed to create encryptor with recipients").with_source(e))?;
 
     let mut encrypted = Vec::new();
     let armor =
@@ -334,7 +337,7 @@ pub fn encrypt_inline(plaintext: &str, recipients: &[Recipient]) -> Result<Strin
         .collect();
 
     let encryptor = age::Encryptor::with_recipients(recipient_refs.into_iter())
-        .map_err(|_| Error::Age("Failed to create encryptor with recipients".to_owned()))?;
+        .map_err(|e| Error::age("Failed to create encryptor with recipients").with_source(e))?;
 
     let mut encrypted = Vec::new();
     let mut writer = encryptor.wrap_output(&mut encrypted).map_err(age_error)?;
@@ -586,17 +589,19 @@ pub fn encrypt_file_content(
             Ok(plaintext) => match encrypt_inline(&plaintext, new_recipients) {
                 Ok(new_ciphertext) => result.push_str(&new_ciphertext),
                 Err(e) => {
-                    return Err(Error::Age(format!(
-                        "Failed to re-encrypt inline value at position {}: {e}",
+                    return Err(Error::age(format!(
+                        "Failed to re-encrypt inline value at position {}",
                         mat.start()
-                    )));
+                    ))
+                    .with_source(e));
                 }
             },
             Err(e) => {
-                return Err(Error::Age(format!(
-                    "Failed to decrypt inline value at position {} during re-encryption: {e}",
+                return Err(Error::age(format!(
+                    "Failed to decrypt inline value at position {} during re-encryption",
                     mat.start()
-                )));
+                ))
+                .with_source(e));
             }
         }
 

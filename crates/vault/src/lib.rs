@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn test_error_other() {
-        let err = Error::Message("custom error".to_owned());
+        let err = Error::message("custom error".to_owned());
         assert_eq!(err.to_string(), "custom error");
     }
 

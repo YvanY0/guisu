@@ -617,7 +617,7 @@ where
                     )
                 })
             }
-            (None, None) => Err(Error::HookExecution(format!(
+            (None, None) => Err(Error::hook_execution(format!(
                 "Hook '{}' has neither cmd nor script (validation should have caught this)",
                 hook.name
             ))),
@@ -650,11 +650,12 @@ where
 
         // Parse command using shell-words for proper quote handling
         // Handles: git commit -m "Initial commit" → ["git", "commit", "-m", "Initial commit"]
-        let parts = shell_words::split(&expanded_cmd)
-            .map_err(|e| Error::HookExecution(format!("Failed to parse command '{cmd}': {e}")))?;
+        let parts = shell_words::split(&expanded_cmd).map_err(|e| {
+            Error::hook_execution(format!("Failed to parse command '{cmd}'")).with_source(e)
+        })?;
 
         if parts.is_empty() {
-            return Err(Error::HookExecution("Empty command".to_owned()));
+            return Err(Error::hook_execution("Empty command".to_owned()));
         }
 
         let program = &parts[0];
@@ -679,7 +680,7 @@ where
         let script_path = hook
             .script
             .as_ref()
-            .ok_or_else(|| Error::HookExecution("Template hook missing script path".to_owned()))?;
+            .ok_or_else(|| Error::hook_execution("Template hook missing script path".to_owned()))?;
 
         // Resolve full script path
         let full_script_path = if script_path.starts_with('/') {
@@ -692,7 +693,7 @@ where
 
         // Read script content
         let content = fs::read_to_string(&full_script_path).map_err(|e| {
-            Error::HookExecution(format!(
+            Error::hook_execution(format!(
                 "Failed to read script {}: {}",
                 full_script_path.display(),
                 e
@@ -704,7 +705,7 @@ where
         let processed_content = self
             .template_renderer
             .render(&content)
-            .map_err(|e| Error::HookExecution(format!("Failed to render template: {e}")))?;
+            .map_err(|e| Error::hook_execution("Failed to render template").with_source(e))?;
 
         // Execute the processed script
         let working_dir = self.source_dir.to_path_buf();
@@ -747,7 +748,7 @@ fn wrap_hook_error(context: &str, error: Error) -> Error {
         Error::HookScriptFailed(message) => {
             Error::HookScriptFailed(format!("{context}: {message}"))
         }
-        other => Error::HookExecution(format!("{context}: {}", describe_error(&other))),
+        other => Error::hook_execution(format!("{context}: {}", describe_error(&other))),
     }
 }
 
@@ -757,7 +758,11 @@ fn wrap_hook_error(context: &str, error: Error) -> Error {
 /// reads badly once the message already names the hook.
 fn describe_error(error: &Error) -> String {
     match error {
-        Error::HookExecution(message) | Error::HookScriptFailed(message) => message.clone(),
+        Error::HookExecution {
+            message,
+            source: None,
+        }
+        | Error::HookScriptFailed(message) => message.clone(),
         other => other.to_string(),
     }
 }

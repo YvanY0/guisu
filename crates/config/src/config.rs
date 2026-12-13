@@ -383,10 +383,12 @@ impl Config {
                 source: e,
             })?;
 
-        let mut config: Self =
-            toml::from_str(&content).map_err(|e| guisu_core::Error::InvalidConfig {
-                message: format!("failed to parse {}: {e}", path.as_ref().display()),
-            })?;
+        let mut config: Self = toml::from_str(&content).map_err(|e| {
+            guisu_core::Error::invalid_config(format!(
+                "failed to parse {}: {e}",
+                path.as_ref().display()
+            ))
+        })?;
 
         // Resolve relative paths using the config file's directory as base
         if let Some(parent) = path.as_ref().parent() {
@@ -407,10 +409,9 @@ impl Config {
     ///
     /// Returns error if TOML parsing fails
     pub fn from_toml_str(toml_content: &str, source_dir: &Path) -> Result<Self> {
-        let mut config: Self =
-            toml::from_str(toml_content).map_err(|e| guisu_core::Error::InvalidConfig {
-                message: format!("failed to parse config TOML: {e}"),
-            })?;
+        let mut config: Self = toml::from_str(toml_content).map_err(|e| {
+            guisu_core::Error::invalid_config("failed to parse config TOML").with_source(e)
+        })?;
 
         // Store the source directory for relative path resolution
         config.resolve_relative_paths(source_dir);
@@ -445,21 +446,17 @@ impl Config {
     /// Returns error if the file is missing, cannot be read, or is invalid TOML
     pub fn load_from_path(config_path: &Path, source_dir: &Path) -> Result<Self> {
         if !config_path.exists() {
-            return Err(guisu_core::Error::InvalidConfig {
-                message: format!(
-                    "configuration file not found: {} (given by --config or GUISU_CONFIG)",
-                    config_path.display()
-                ),
-            });
+            return Err(guisu_core::Error::invalid_config(format!(
+                "configuration file not found: {} (given by --config or GUISU_CONFIG)",
+                config_path.display()
+            )));
         }
 
         if config_path.extension().and_then(std::ffi::OsStr::to_str) == Some("j2") {
-            return Err(guisu_core::Error::InvalidConfig {
-                message: format!(
-                    "configuration template must be rendered by the CLI layer: {}",
-                    config_path.display()
-                ),
-            });
+            return Err(guisu_core::Error::invalid_config(format!(
+                "configuration template must be rendered by the CLI layer: {}",
+                config_path.display()
+            )));
         }
 
         let content = fs::read_to_string(config_path).map_err(|e| guisu_core::Error::FileRead {
@@ -523,16 +520,13 @@ impl Config {
         if !config_path.exists() {
             // If .guisu.toml.j2 exists, provide helpful error
             if template_path.exists() {
-                return Err(guisu_core::Error::InvalidConfig {
-                    message: "found .guisu.toml.j2 template but .guisu.toml is missing. \
+                return Err(guisu_core::Error::invalid_config( "found .guisu.toml.j2 template but .guisu.toml is missing. \
                              Template rendering should be handled by CLI layer. \
-                             This is likely a bug - please use Config::load_with_variables() instead.".to_owned(),
-                });
+                             This is likely a bug - please use Config::load_with_variables() instead.".to_owned()));
             }
 
-            return Err(guisu_core::Error::InvalidConfig {
-                message: format!(
-                    "configuration file not found in source directory. \
+            return Err(guisu_core::Error::invalid_config(format!(
+                "configuration file not found in source directory. \
                      Expected: .guisu.toml in {}. \
                      Create one with: \
                      cat > .guisu.toml << 'EOF' \
@@ -543,9 +537,8 @@ impl Config {
                      # Or use a key in the repo: \
                      # identity = \"./key.txt\" \
                      EOF",
-                    source_dir.display()
-                ),
-            });
+                source_dir.display()
+            )));
         }
 
         // Read and parse TOML config
@@ -701,10 +694,9 @@ impl Config {
     ///
     /// Returns error if serialization or file write fails
     pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
-        let content =
-            toml::to_string_pretty(self).map_err(|e| guisu_core::Error::InvalidConfig {
-                message: format!("failed to serialize config: {e}"),
-            })?;
+        let content = toml::to_string_pretty(self).map_err(|e| {
+            guisu_core::Error::invalid_config("failed to serialize config").with_source(e)
+        })?;
 
         if let Some(parent) = path.as_ref().parent() {
             fs::create_dir_all(parent).map_err(|e| guisu_core::Error::DirectoryCreate {
@@ -873,13 +865,13 @@ impl Config {
         let identity_paths = self.age_identity_path_entries();
 
         if identity_paths.is_empty() {
-            return Err(guisu_core::Error::InvalidConfig {
-                message: "could not determine an age identity path. \
+            return Err(guisu_core::Error::invalid_config(
+                "could not determine an age identity path. \
                           Add to your .guisu.toml: \
                           [age] identity = \"~/.config/guisu/key.txt\". \
                           Generate age key with: guisu age generate"
                     .to_owned(),
-            });
+            ));
         }
 
         Self::load_identities_from(&identity_paths)

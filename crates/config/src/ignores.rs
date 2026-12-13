@@ -58,10 +58,12 @@ impl IgnoresConfig {
                 source: e,
             })?;
 
-        let config: Self =
-            toml::from_str(&content).map_err(|e| guisu_core::Error::InvalidConfig {
-                message: format!("failed to parse {}: {e}", ignores_path.display()),
-            })?;
+        let config: Self = toml::from_str(&content).map_err(|e| {
+            guisu_core::Error::invalid_config(format!(
+                "failed to parse {}: {e}",
+                ignores_path.display()
+            ))
+        })?;
 
         Ok(config)
     }

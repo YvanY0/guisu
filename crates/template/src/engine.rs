@@ -329,7 +329,7 @@ impl TemplateEngine {
     /// Returns error if template is not valid UTF-8 or rendering fails
     pub fn render(&self, template: &[u8], context: &TemplateContext) -> Result<Vec<u8>> {
         let template_str = std::str::from_utf8(template)
-            .map_err(|e| Error::TemplateSyntax(format!("Template is not valid UTF-8: {e}")))?;
+            .map_err(|e| Error::template_syntax(format!("Template is not valid UTF-8: {e}")))?;
 
         let rendered = self.render_str(template_str, context)?;
         Ok(rendered.into_bytes())

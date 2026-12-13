@@ -103,8 +103,13 @@ pub enum Error {
     /// Invalid configuration
     #[error("Invalid configuration: {message}")]
     InvalidConfig {
-        /// Error message
+        /// What is wrong with the configuration.
         message: String,
+        /// The underlying cause, when there is one: a TOML parse error, for
+        /// instance. Keeping it as a source means the chain survives to the
+        /// user instead of being flattened into the message.
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
     },
 
     // ========== Template Errors ==========
@@ -128,17 +133,35 @@ pub enum Error {
     },
 
     /// Template syntax error
-    #[error("Template syntax error: {0}")]
-    TemplateSyntax(String),
+    #[error("Template syntax error: {message}")]
+    TemplateSyntax {
+        /// What is wrong with the template.
+        message: String,
+        /// The underlying cause, when there is one.
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    },
 
     /// Failed to convert template context
-    #[error("Failed to convert template context: {0}")]
-    TemplateContextConversion(String),
+    #[error("Failed to convert template context: {message}")]
+    TemplateContextConversion {
+        /// What could not be converted.
+        message: String,
+        /// The underlying cause, when there is one.
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    },
 
     // ========== Encryption/Decryption Errors ==========
     /// Age encryption/decryption error
-    #[error("Age encryption error: {0}")]
-    Age(String),
+    #[error("Age encryption error: {message}")]
+    Age {
+        /// What went wrong.
+        message: String,
+        /// The underlying age error, when there is one.
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    },
 
     /// No recipients provided for encryption
     #[error(
@@ -337,12 +360,24 @@ pub enum Error {
 
     // ========== Hook Errors ==========
     /// Hook configuration error
-    #[error("Hook configuration error: {0}")]
-    HookConfig(String),
+    #[error("Hook configuration error: {message}")]
+    HookConfig {
+        /// What is wrong with the hook configuration.
+        message: String,
+        /// The underlying cause, when there is one.
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    },
 
     /// Hook execution error
-    #[error("Hook execution failed: {0}")]
-    HookExecution(String),
+    #[error("Hook execution failed: {message}")]
+    HookExecution {
+        /// What went wrong.
+        message: String,
+        /// The underlying cause, when there is one.
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    },
 
     /// A hook script ran and exited with a non-zero status
     ///
@@ -501,8 +536,14 @@ pub enum Error {
 
     // ========== Generic Errors ==========
     /// Generic error message
-    #[error("{0}")]
-    Message(String),
+    #[error("{message}")]
+    Message {
+        /// What went wrong.
+        message: String,
+        /// The underlying cause, when there is one.
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    },
 
     /// Other error with context
     #[error("{context}: {source}")]
@@ -524,6 +565,106 @@ impl Error {
             source: Box::new(self),
         }
     }
+
+    /// Attach an underlying cause to an error that has a place for one.
+    ///
+    /// The cause stays a source instead of being formatted into the
+    /// message, so `std::error::Error::source()` returns it and the
+    /// renderer can show it as a cause of its own.
+    #[must_use]
+    pub fn with_source(self, source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        let source = source.into();
+        match self {
+            Self::InvalidConfig { message, .. } => Self::InvalidConfig {
+                message,
+                source: Some(source),
+            },
+            Self::TemplateSyntax { message, .. } => Self::TemplateSyntax {
+                message,
+                source: Some(source),
+            },
+            Self::TemplateContextConversion { message, .. } => Self::TemplateContextConversion {
+                message,
+                source: Some(source),
+            },
+            Self::Age { message, .. } => Self::Age {
+                message,
+                source: Some(source),
+            },
+            Self::HookConfig { message, .. } => Self::HookConfig {
+                message,
+                source: Some(source),
+            },
+            Self::HookExecution { message, .. } => Self::HookExecution {
+                message,
+                source: Some(source),
+            },
+            Self::Message { message, .. } => Self::Message {
+                message,
+                source: Some(source),
+            },
+            other => Self::Other {
+                context: other.to_string(),
+                source,
+            },
+        }
+    }
+
+    /// An invalid configuration, with no underlying cause.
+    pub fn invalid_config(message: impl Into<String>) -> Self {
+        Self::InvalidConfig {
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    /// A template syntax error, with no underlying cause.
+    pub fn template_syntax(message: impl Into<String>) -> Self {
+        Self::TemplateSyntax {
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    /// A template context conversion error, with no underlying cause.
+    pub fn template_context_conversion(message: impl Into<String>) -> Self {
+        Self::TemplateContextConversion {
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    /// An age encryption error, with no underlying cause.
+    pub fn age(message: impl Into<String>) -> Self {
+        Self::Age {
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    /// A hook configuration error, with no underlying cause.
+    pub fn hook_config(message: impl Into<String>) -> Self {
+        Self::HookConfig {
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    /// A hook execution error, with no underlying cause.
+    pub fn hook_execution(message: impl Into<String>) -> Self {
+        Self::HookExecution {
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    /// A generic error, with no underlying cause.
+    pub fn message(message: impl Into<String>) -> Self {
+        Self::Message {
+            message: message.into(),
+            source: None,
+        }
+    }
 }
 
 /// Result type alias
@@ -536,7 +677,10 @@ mod tests {
 
     #[test]
     fn test_error_context() {
-        let base_error = Error::Message("base error".to_owned());
+        let base_error = Error::Message {
+            message: "base error".to_owned(),
+            source: None,
+        };
         let error_with_context = base_error.context("additional context");
 
         let error_string = error_with_context.to_string();
@@ -546,7 +690,10 @@ mod tests {
 
     #[test]
     fn test_error_context_chain() {
-        let base_error = Error::Message("original".to_owned());
+        let base_error = Error::Message {
+            message: "original".to_owned(),
+            source: None,
+        };
         let error = base_error.context("level 1").context("level 2");
 
         let error_string = error.to_string();

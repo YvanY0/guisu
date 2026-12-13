@@ -41,7 +41,7 @@ impl HookName {
     pub fn new(name: impl Into<String>) -> Result<Self> {
         let name = name.into();
         if name.is_empty() {
-            return Err(Error::HookConfig("Hook name cannot be empty".to_owned()));
+            return Err(Error::hook_config("Hook name cannot be empty".to_owned()));
         }
         Ok(Self(name))
     }
@@ -106,7 +106,7 @@ impl PlatformName {
             "darwin" => Ok(Self::Darwin),
             "linux" => Ok(Self::Linux),
             "windows" => Ok(Self::Windows),
-            _ => Err(Error::HookConfig(format!(
+            _ => Err(Error::hook_config(format!(
                 "Invalid platform '{}'. Must be one of: {}",
                 s,
                 Self::ALL.join(", ")

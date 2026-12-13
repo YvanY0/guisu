@@ -64,7 +64,7 @@ impl HookBodies {
         Ok(Self {
             renderer: Some(Box::new(move |content: &str| {
                 engine.render_str(content, &context).map_err(|e| {
-                    guisu_core::Error::Message(format!("Template rendering error: {e}"))
+                    guisu_core::Error::message(format!("Template rendering error: {e}"))
                 })
             })),
         })
@@ -93,7 +93,7 @@ impl HookBodies {
     pub fn render(&self, content: &str) -> CoreResult<String> {
         match &self.renderer {
             Some(render) => render(content),
-            None => Err(guisu_core::Error::Message(
+            None => Err(guisu_core::Error::message(
                 "hook template renderer unavailable".to_owned(),
             )),
         }

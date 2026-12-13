@@ -59,7 +59,7 @@ pub(crate) fn execute_hook_process(
     display_name: &str,
 ) -> Result<()> {
     let process = command.unchecked().start().map_err(|error| {
-        Error::HookExecution(format!("Failed to start {display_name}: {error}"))
+        Error::hook_execution(format!("Failed to start {display_name}")).with_source(error)
     })?;
     let started_at = Instant::now();
     let timeout_duration = Duration::from_secs(timeout);
@@ -68,14 +68,14 @@ pub(crate) fn execute_hook_process(
     loop {
         match process.try_wait() {
             Ok(Some(_)) if timed_out => {
-                return Err(Error::HookExecution(format!(
+                return Err(Error::hook_execution(format!(
                     "{display_name} timed out after {timeout} seconds"
                 )));
             }
             Ok(Some(output)) => return finish_hook_process(display_name, output.status),
             Ok(None) => {}
             Err(error) => {
-                return Err(Error::HookExecution(format!(
+                return Err(Error::hook_execution(format!(
                     "Failed while waiting for {display_name}: {error}"
                 )));
             }
@@ -116,7 +116,7 @@ pub(crate) fn execute_script(
     timeout: u64,
 ) -> Result<()> {
     if !script_path.exists() {
-        return Err(Error::HookExecution(format!(
+        return Err(Error::hook_execution(format!(
             "Script not found: {}",
             script_path.display()
         )));
@@ -167,12 +167,12 @@ pub(crate) fn execute_processed_script(
 
     // Create temporary file
     let mut temp_file = NamedTempFile::new()
-        .map_err(|e| Error::HookExecution(format!("Failed to create temp file: {e}")))?;
+        .map_err(|e| Error::hook_execution("Failed to create temp file").with_source(e))?;
 
     // Write content
     temp_file
         .write_all(content.as_bytes())
-        .map_err(|e| Error::HookExecution(format!("Failed to write temp file: {e}")))?;
+        .map_err(|e| Error::hook_execution("Failed to write temp file").with_source(e))?;
 
     // Set executable permissions (Unix)
     #[cfg(unix)]
@@ -182,7 +182,7 @@ pub(crate) fn execute_processed_script(
         temp_file
             .as_file()
             .set_permissions(perms)
-            .map_err(|e| Error::HookExecution(format!("Failed to set permissions: {e}")))?;
+            .map_err(|e| Error::hook_execution("Failed to set permissions").with_source(e))?;
     }
 
     // Drop the write handle before exec: a file that is still open for
@@ -196,7 +196,7 @@ pub(crate) fn execute_processed_script(
     let result = execute_script(temp_path.as_ref(), display_path, working_dir, env, timeout);
     temp_path
         .close()
-        .map_err(|e| Error::HookExecution(format!("Failed to clean up temp script: {e}")))?;
+        .map_err(|e| Error::hook_execution("Failed to clean up temp script").with_source(e))?;
     result
 }
 
@@ -221,7 +221,7 @@ fn parse_shebang_for_display(
     use std::io::{BufRead, BufReader};
 
     let file = fs::File::open(script_path).map_err(|e| {
-        Error::HookExecution(format!(
+        Error::hook_execution(format!(
             "Failed to open script {}: {}",
             display_path.display(),
             e
@@ -231,7 +231,7 @@ fn parse_shebang_for_display(
     let mut reader = BufReader::new(file);
     let mut first_line = String::new();
     reader.read_line(&mut first_line).map_err(|e| {
-        Error::HookExecution(format!(
+        Error::hook_execution(format!(
             "Failed to read script {}: {}",
             display_path.display(),
             e
@@ -246,7 +246,7 @@ fn parse_shebang_for_display(
     if shebang.starts_with("/usr/bin/env") || shebang.starts_with("/bin/env") {
         let parts: Vec<&str> = shebang.split_whitespace().collect();
         if parts.len() < 2 {
-            return Err(Error::HookExecution(format!(
+            return Err(Error::hook_execution(format!(
                 "Invalid env shebang: {first_line}"
             )));
         }
@@ -258,14 +258,16 @@ fn parse_shebang_for_display(
 
     let parts: Vec<&str> = shebang.split_whitespace().collect();
     if parts.is_empty() {
-        return Err(Error::HookExecution(format!("Empty shebang: {first_line}")));
+        return Err(Error::hook_execution(format!(
+            "Empty shebang: {first_line}"
+        )));
     }
 
     let interpreter_path = PathBuf::from(parts[0]);
     let interpreter = interpreter_path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| Error::HookExecution(format!("Invalid interpreter path: {}", parts[0])))?
+        .ok_or_else(|| Error::hook_execution(format!("Invalid interpreter path: {}", parts[0])))?
         .to_owned();
 
     let args = parts[1..].iter().map(|s| (*s).to_owned()).collect();
@@ -303,7 +305,7 @@ pub(crate) fn infer_interpreter(script_path: &Path) -> Result<(String, Vec<Strin
             "sh"
         }
         _ => {
-            return Err(Error::HookExecution(format!(
+            return Err(Error::hook_execution(format!(
                 "Cannot infer interpreter for script: {} (extension: {})",
                 script_path.display(),
                 extension
@@ -342,7 +344,7 @@ mod tests {
     #[test]
     fn render_script_body_dispatches_and_falls_back() {
         let ok_render = |_: &str| -> Result<String> { Ok("rendered".to_owned()) };
-        let fail_render = |_: &str| -> Result<String> { Err(Error::Message("boom".to_owned())) };
+        let fail_render = |_: &str| -> Result<String> { Err(Error::message("boom".to_owned())) };
 
         assert_eq!(
             render_script_body("a.sh.j2", "{{ x }}", &ok_render),

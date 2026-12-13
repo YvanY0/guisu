@@ -128,13 +128,13 @@ impl Hook {
         // Check cmd/script exclusivity
         match (&self.cmd, &self.script) {
             (None, None) => {
-                return Err(Error::HookConfig(format!(
+                return Err(Error::hook_config(format!(
                     "Hook '{}' must have either 'cmd' or 'script'",
                     self.name
                 )));
             }
             (Some(_), Some(_)) => {
-                return Err(Error::HookConfig(format!(
+                return Err(Error::hook_config(format!(
                     "Hook '{}' cannot have both 'cmd' and 'script'",
                     self.name
                 )));
@@ -158,7 +158,7 @@ impl Hook {
         // Validate environment variable names (basic check: alphanumeric + underscore)
         for (key, _value) in &self.env {
             if key.is_empty() {
-                return Err(Error::HookConfig(format!(
+                return Err(Error::hook_config(format!(
                     "Hook '{}' has empty environment variable name",
                     self.name
                 )));
@@ -170,14 +170,14 @@ impl Hook {
                 .next()
                 .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
             {
-                return Err(Error::HookConfig(format!(
+                return Err(Error::hook_config(format!(
                     "Hook '{}' has invalid environment variable name '{}': must start with letter or underscore",
                     self.name, key
                 )));
             }
 
             if !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                return Err(Error::HookConfig(format!(
+                return Err(Error::hook_config(format!(
                     "Hook '{}' has invalid environment variable name '{}': must contain only alphanumeric characters and underscores",
                     self.name, key
                 )));
@@ -188,7 +188,7 @@ impl Hook {
         if let Some(cmd) = &self.cmd
             && cmd.trim().is_empty()
         {
-            return Err(Error::HookConfig(format!(
+            return Err(Error::hook_config(format!(
                 "Hook '{}' has empty 'cmd' field",
                 self.name
             )));
@@ -197,7 +197,7 @@ impl Hook {
         if let Some(script) = &self.script
             && script.trim().is_empty()
         {
-            return Err(Error::HookConfig(format!(
+            return Err(Error::hook_config(format!(
                 "Hook '{}' has empty 'script' field",
                 self.name
             )));

@@ -116,13 +116,15 @@ fn load_variable_file(path: &Path) -> Result<Option<VariableFile>> {
         source: e,
     })?;
 
-    let value: toml::Value =
-        toml::from_str(&content).map_err(|e| guisu_core::Error::InvalidConfig {
-            message: format!("failed to parse TOML from {}: {e}", path.display()),
-        })?;
+    let value: toml::Value = toml::from_str(&content).map_err(|e| {
+        guisu_core::Error::invalid_config(format!(
+            "failed to parse TOML from {}: {e}",
+            path.display()
+        ))
+    })?;
 
-    let json_value = serde_json::to_value(value).map_err(|e| guisu_core::Error::InvalidConfig {
-        message: format!("failed to convert TOML to JSON: {e}"),
+    let json_value = serde_json::to_value(value).map_err(|e| {
+        guisu_core::Error::invalid_config("failed to convert TOML to JSON").with_source(e)
     })?;
 
     if let JsonValue::Object(map) = json_value {

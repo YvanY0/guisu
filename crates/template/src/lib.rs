@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn test_error_syntax() {
-        let error = Error::TemplateSyntax("invalid syntax".to_owned());
+        let error = Error::template_syntax("invalid syntax".to_owned());
         assert_eq!(error.to_string(), "Template syntax error: invalid syntax");
     }
 
@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn test_error_other() {
-        let error = Error::Message("custom error".to_owned());
+        let error = Error::message("custom error".to_owned());
         assert_eq!(error.to_string(), "custom error");
     }
 
@@ -189,8 +189,8 @@ mod tests {
                 location: "test".to_owned(),
                 message: "msg".to_owned(),
             },
-            Error::TemplateSyntax("syntax".to_owned()),
-            Error::Message("other".to_owned()),
+            Error::template_syntax("syntax".to_owned()),
+            Error::message("other".to_owned()),
             Error::Io(std::io::Error::other("io")),
         ];
 

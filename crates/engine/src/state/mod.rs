@@ -224,15 +224,22 @@ impl HookState {
                 // Get relative path
                 let rel_path = path
                     .strip_prefix(dir)
-                    .map_err(|_| Error::InvalidConfig {
-                        message: format!("Invalid path in hooks directory: {}", path.display()),
+                    .map_err(|_| {
+                        Error::invalid_config(format!(
+                            "Invalid path in hooks directory: {}",
+                            path.display()
+                        ))
                     })?
                     .to_string_lossy()
                     .to_string();
 
                 // Read file content and compute hash
-                let content = fs::read(path).map_err(|e| Error::InvalidConfig {
-                    message: format!("Failed to read hook file {}: {}", path.display(), e),
+                let content = fs::read(path).map_err(|e| {
+                    Error::invalid_config(format!(
+                        "Failed to read hook file {}: {}",
+                        path.display(),
+                        e
+                    ))
                 })?;
 
                 let file_hash = hash_data(&content);
@@ -518,9 +525,8 @@ impl Metadata {
             Error::FileRead { path, source: e }
         })?;
 
-        toml::from_str(&content).map_err(|e| Error::InvalidConfig {
-            message: format!("Failed to parse .guisu/state.toml: {e}"),
-        })
+        toml::from_str(&content)
+            .map_err(|e| Error::invalid_config("Failed to parse .guisu/state.toml").with_source(e))
     }
 
     /// Save state to `.guisu/state.toml`
@@ -548,9 +554,8 @@ impl Metadata {
         let metadata_path = guisu_dir.join("state.toml");
         let abs_metadata_path = abs_guisu_dir.join("state.toml");
 
-        let content = toml::to_string_pretty(self).map_err(|e| Error::InvalidConfig {
-            message: format!("Failed to serialize metadata: {e}"),
-        })?;
+        let content = toml::to_string_pretty(self)
+            .map_err(|e| Error::invalid_config("Failed to serialize metadata").with_source(e))?;
 
         fs::write(&metadata_path, content).map_err(|e| {
             // Try to convert to AbsPath for error message, but fall back to PathBuf if it fails
@@ -682,8 +687,8 @@ impl SourceState {
                 // Parse attributes from filename
                 let file_name = path
                     .file_name()
-                    .ok_or_else(|| Error::InvalidConfig {
-                        message: format!("Invalid path: {}", path.display()),
+                    .ok_or_else(|| {
+                        Error::invalid_config(format!("Invalid path: {}", path.display()))
                     })?
                     .to_string_lossy();
 

@@ -31,7 +31,7 @@ impl TemplateRenderer for TemplateRendererAdapter {
         let variables = if let serde_json::Value::Object(map) = context {
             map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
         } else {
-            return Err(Error::TemplateContextConversion(
+            return Err(Error::template_context_conversion(
                 "Context must be a JSON object".to_owned(),
             ));
         };
@@ -132,8 +132,8 @@ mod tests {
         let array_context = json!(["item1", "item2"]);
         let result = adapter.render_str(template, &array_context);
         assert!(result.is_err(), "Should fail with array context");
-        if let Err(Error::TemplateContextConversion(msg)) = result {
-            assert!(msg.contains("JSON object"));
+        if let Err(Error::TemplateContextConversion { message, .. }) = result {
+            assert!(message.contains("JSON object"));
         } else {
             panic!("Expected TemplateContextConversion error");
         }

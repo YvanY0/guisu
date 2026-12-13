@@ -96,7 +96,7 @@ impl HookLoader {
         if pre_dir.exists() {
             collections.pre = self
                 .load_hooks_from_dir(&pre_dir)
-                .map_err(|e| Error::HookConfig(format!("Failed to load pre hooks: {e}")))?;
+                .map_err(|e| Error::hook_config("Failed to load pre hooks").with_source(e))?;
         }
 
         // Load post hooks
@@ -104,7 +104,7 @@ impl HookLoader {
         if post_dir.exists() {
             collections.post = self
                 .load_hooks_from_dir(&post_dir)
-                .map_err(|e| Error::HookConfig(format!("Failed to load post hooks: {e}")))?;
+                .map_err(|e| Error::hook_config("Failed to load post hooks").with_source(e))?;
         }
 
         Ok(collections)
@@ -117,7 +117,7 @@ impl HookLoader {
         // First pass: Collect and sort file paths (must be sequential)
         let mut file_paths: Vec<PathBuf> = fs::read_dir(dir)
             .map_err(|e| {
-                Error::HookConfig(format!("Failed to read directory {}: {}", dir.display(), e))
+                Error::hook_config(format!("Failed to read directory {}: {}", dir.display(), e))
             })?
             .filter_map(std::result::Result::ok)
             .filter(|e| e.path().is_file())
@@ -219,7 +219,7 @@ impl HookLoader {
     /// Load hooks from TOML file
     fn load_toml_hooks(&self, path: &Path, base_order: i32) -> Result<Vec<Hook>> {
         let content = fs::read_to_string(path).map_err(|e| {
-            Error::HookConfig(format!(
+            Error::hook_config(format!(
                 "Failed to read TOML file {}: {}",
                 path.display(),
                 e
@@ -228,7 +228,7 @@ impl HookLoader {
 
         // Parse as raw TOML value to check if order field exists
         let toml_value: toml::Value = toml::from_str(&content).map_err(|e| {
-            Error::HookConfig(format!(
+            Error::hook_config(format!(
                 "Failed to parse TOML from {}: {}",
                 path.display(),
                 e
@@ -265,7 +265,7 @@ impl HookLoader {
             return Ok(vec![hook]);
         }
 
-        Err(Error::HookConfig(format!(
+        Err(Error::hook_config(format!(
             "Failed to parse TOML hooks from: {}",
             path.display()
         )))
@@ -288,7 +288,7 @@ impl HookLoader {
 
             // Get hook file directory
             let hook_dir = hook_file_path.parent().ok_or_else(|| {
-                Error::HookConfig(format!(
+                Error::hook_config(format!(
                     "Cannot get parent directory of hook file: {}",
                     hook_file_path.display()
                 ))
@@ -298,10 +298,10 @@ impl HookLoader {
             let script_rel = Path::new(script);
             let rel_dir = script_rel
                 .parent()
-                .ok_or_else(|| Error::HookConfig(format!("Invalid script path: {script}")))?;
+                .ok_or_else(|| Error::hook_config(format!("Invalid script path: {script}")))?;
             let raw_name = script_rel
                 .file_name()
-                .ok_or_else(|| Error::HookConfig(format!("Invalid script path: {script}")))?;
+                .ok_or_else(|| Error::hook_config(format!("Invalid script path: {script}")))?;
             let raw_name = raw_name.to_string_lossy();
             let logical_name = if is_template_script(&raw_name) {
                 &raw_name[..raw_name.len() - 3]
@@ -344,7 +344,7 @@ impl HookLoader {
             } else {
                 let platform_candidate = inject_platform_subdir(&base_candidate, &self.platform)
                     .ok_or_else(|| {
-                        Error::HookConfig(format!(
+                        Error::hook_config(format!(
                             "Cannot build platform script path for hook '{}' (script: {script})",
                             hook.name
                         ))
@@ -358,7 +358,7 @@ impl HookLoader {
                     );
                     platform_resolved
                 } else {
-                    return Err(Error::HookConfig(format!(
+                    return Err(Error::hook_config(format!(
                         "Hook '{}' declares platforms {:?} but no script exists for platform '{}': expected {} or {} next to the hook file",
                         hook.name,
                         hook.platforms,
@@ -377,7 +377,7 @@ impl HookLoader {
                 .parent()
                 .and_then(|p| p.parent())
                 .ok_or_else(|| {
-                    Error::HookConfig(format!(
+                    Error::hook_config(format!(
                         "Cannot determine source directory from hooks dir: {}",
                         self.hooks_dir.display()
                     ))
@@ -385,7 +385,7 @@ impl HookLoader {
 
             // Convert to relative path from source_dir
             let script_rel = final_script_abs.strip_prefix(source_dir).map_err(|_| {
-                Error::HookConfig(format!(
+                Error::hook_config(format!(
                     "Script path is outside source directory: {}",
                     final_script_abs.display()
                 ))
@@ -478,6 +478,21 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    /// The error and its causes, one per line.
+    ///
+    /// The specific reason for a failure lives in the source chain, not in
+    /// the message of the error that wraps it.
+    fn error_chain(error: &Error) -> String {
+        let mut chain = error.to_string();
+        let mut source = std::error::Error::source(error);
+        while let Some(cause) = source {
+            chain.push_str("\n  caused by: ");
+            chain.push_str(&cause.to_string());
+            source = cause.source();
+        }
+        chain
+    }
 
     fn create_hooks_dir_structure(source_dir: &Path) -> PathBuf {
         let hooks_dir = source_dir.join(".guisu/hooks");
@@ -1135,10 +1150,12 @@ timeout = 5
         let result = loader.load();
 
         let err = result.expect_err("missing platform script should be an error");
+        // The specific reason is the cause of the "failed to load pre
+        // hooks" error, not part of its message.
+        let chain = error_chain(&err);
         assert!(
-            err.to_string()
-                .contains("no script exists for platform 'linux'"),
-            "unexpected error: {err}"
+            chain.contains("no script exists for platform 'linux'"),
+            "unexpected error: {chain}"
         );
     }
 
