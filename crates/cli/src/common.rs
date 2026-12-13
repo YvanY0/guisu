@@ -295,7 +295,13 @@ pub fn load_age_identities(config: &Config) -> Vec<guisu_crypto::Identity> {
     match config.age_identities() {
         Ok(identities) => identities,
         Err(e) => {
-            tracing::warn!("Could not load age identity: {e}");
+            // The full message is several lines of guidance, and this
+            // warning is printed on every command. Keep it to the one line
+            // that says what went wrong; the guidance shows up with the
+            // full error when a value actually needs decrypting.
+            let message = e.to_string();
+            let summary = message.lines().next().unwrap_or("unknown error");
+            tracing::warn!("Could not load age identity: {summary}");
             Vec::new()
         }
     }
