@@ -11,7 +11,7 @@
 use anyhow::{Context, Result};
 use guisu_config::Config;
 use guisu_core::Result as CoreResult;
-use guisu_engine::hooks::{Hook, TemplateRenderer, render_script_body};
+use guisu_engine::hooks::{Hook, ScriptRenderer, render_script_body};
 use guisu_template::TemplateContext;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -142,7 +142,7 @@ impl HookBodies {
     }
 }
 
-impl TemplateRenderer for HookBodies {
+impl ScriptRenderer for HookBodies {
     fn render(&self, input: &str) -> CoreResult<String> {
         HookBodies::render(self, input)
     }

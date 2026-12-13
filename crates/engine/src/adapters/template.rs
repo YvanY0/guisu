@@ -1,11 +1,11 @@
 //! Template adapter that implements the `TemplateRenderer` trait from engine
 
-use crate::content::TemplateRenderer;
+use guisu_core::TemplateRenderer;
 use guisu_core::{Error, Result};
 use guisu_template::{TemplateContext, TemplateEngine};
 use std::sync::Arc;
 
-/// Adapter that wraps `TemplateEngine` to implement `engine::content::TemplateRenderer`
+/// Adapter that wraps `TemplateEngine` to implement `guisu_core::TemplateRenderer`
 pub struct TemplateRendererAdapter {
     engine: Arc<TemplateEngine>,
 }
@@ -26,9 +26,7 @@ impl TemplateRendererAdapter {
 }
 
 impl TemplateRenderer for TemplateRendererAdapter {
-    type Error = Error;
-
-    fn render(&self, template: &str, context: &serde_json::Value) -> Result<String> {
+    fn render_str(&self, template: &str, context: &serde_json::Value) -> Result<String> {
         // Convert serde_json::Value to TemplateContext
         let variables = if let serde_json::Value::Object(map) = context {
             map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
@@ -56,7 +54,6 @@ impl Clone for TemplateRendererAdapter {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
-    use crate::content::TemplateRenderer;
     use serde_json::json;
 
     #[test]
@@ -79,7 +76,7 @@ mod tests {
         });
 
         let result = adapter
-            .render(template, &context)
+            .render_str(template, &context)
             .expect("Rendering failed");
         assert_eq!(result, "Hello, World!");
     }
@@ -97,7 +94,7 @@ mod tests {
         });
 
         let result = adapter
-            .render(template, &context)
+            .render_str(template, &context)
             .expect("Rendering failed");
         assert_eq!(result, "Hi, Alice! You are 25 years old.");
     }
@@ -112,7 +109,7 @@ mod tests {
             "name": "World"
         });
 
-        let result = adapter.render(template, &context);
+        let result = adapter.render_str(template, &context);
         // MiniJinja by default renders undefined variables as empty strings
         // This test verifies the behavior but doesn't require error
         // (The actual behavior depends on MiniJinja configuration)
@@ -133,7 +130,7 @@ mod tests {
 
         // Try with array context
         let array_context = json!(["item1", "item2"]);
-        let result = adapter.render(template, &array_context);
+        let result = adapter.render_str(template, &array_context);
         assert!(result.is_err(), "Should fail with array context");
         if let Err(Error::TemplateContextConversion(msg)) = result {
             assert!(msg.contains("JSON object"));
@@ -143,12 +140,12 @@ mod tests {
 
         // Try with string context
         let string_context = json!("string");
-        let result = adapter.render(template, &string_context);
+        let result = adapter.render_str(template, &string_context);
         assert!(result.is_err(), "Should fail with string context");
 
         // Try with number context
         let number_context = json!(42);
-        let result = adapter.render(template, &number_context);
+        let result = adapter.render_str(template, &number_context);
         assert!(result.is_err(), "Should fail with number context");
     }
 
@@ -161,7 +158,7 @@ mod tests {
         let context = json!({});
 
         let result = adapter
-            .render(template, &context)
+            .render_str(template, &context)
             .expect("Rendering failed");
         assert_eq!(result, "");
     }
@@ -175,7 +172,7 @@ mod tests {
         let context = json!({});
 
         let result = adapter
-            .render(template, &context)
+            .render_str(template, &context)
             .expect("Rendering failed");
         assert_eq!(result, "This is a plain text template.");
     }
@@ -191,7 +188,7 @@ mod tests {
         });
 
         let result = adapter
-            .render(template, &context)
+            .render_str(template, &context)
             .expect("Rendering failed");
         assert_eq!(result, "ALICE");
     }
@@ -205,13 +202,13 @@ mod tests {
 
         let context_true = json!({ "enabled": true });
         let result = adapter
-            .render(template, &context_true)
+            .render_str(template, &context_true)
             .expect("Rendering failed");
         assert_eq!(result, "Yes");
 
         let context_false = json!({ "enabled": false });
         let result = adapter
-            .render(template, &context_false)
+            .render_str(template, &context_false)
             .expect("Rendering failed");
         assert_eq!(result, "No");
     }
@@ -227,7 +224,7 @@ mod tests {
         });
 
         let result = adapter
-            .render(template, &context)
+            .render_str(template, &context)
             .expect("Rendering failed");
         assert_eq!(result, "a,b,c,");
     }
@@ -243,10 +240,10 @@ mod tests {
         let context = json!({ "msg": "Hello" });
 
         let result1 = adapter1
-            .render(template, &context)
+            .render_str(template, &context)
             .expect("Rendering 1 failed");
         let result2 = adapter2
-            .render(template, &context)
+            .render_str(template, &context)
             .expect("Rendering 2 failed");
 
         assert_eq!(result1, "Hello");
@@ -267,7 +264,7 @@ mod tests {
         });
 
         let result = adapter
-            .render(template, &context)
+            .render_str(template, &context)
             .expect("Rendering failed");
         assert_eq!(result, "Bob is 30 years old");
     }
@@ -281,7 +278,7 @@ mod tests {
         let template = "{{ unclosed";
         let context = json!({});
 
-        let result = adapter.render(template, &context);
+        let result = adapter.render_str(template, &context);
         assert!(result.is_err());
 
         assert!(result.is_err(), "Expected template rendering error");

@@ -832,7 +832,7 @@ impl TargetState {
     ) -> Result<Self>
     where
         D: crate::content::Decryptor + Sync,
-        R: crate::content::TemplateRenderer + Sync,
+        R: guisu_core::TemplateRenderer + Sync,
     {
         use rayon::prelude::*;
 
@@ -865,7 +865,7 @@ impl TargetState {
     ) -> Result<TargetEntry>
     where
         D: crate::content::Decryptor,
-        R: crate::content::TemplateRenderer,
+        R: guisu_core::TemplateRenderer,
     {
         match source_entry {
             SourceEntry::File {

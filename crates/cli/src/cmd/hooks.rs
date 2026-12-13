@@ -8,7 +8,7 @@ use dialoguer::{Confirm, theme::ColorfulTheme};
 use guisu_config::Config;
 use guisu_core::platform::CURRENT_PLATFORM;
 use guisu_engine::hooks::{
-    HookLoader, HookRunner, HookStage, StageOutcome, TemplateRenderer, will_run,
+    HookLoader, HookRunner, HookStage, ScriptRenderer, StageOutcome, will_run,
 };
 use guisu_engine::state::{HookState, HookStatePersistence, PersistentState};
 use owo_colors::OwoColorize;
@@ -589,10 +589,7 @@ fn handle_hooks_stage(
 /// Shared by `execute_and_persist` (`guisu hooks run`) and
 /// `handle_hooks_stage` (apply), which previously repeated the same three
 /// merge loops.
-fn merge_runner_state<R: TemplateRenderer + Sync>(
-    runner: &HookRunner<'_, R>,
-    state: &mut HookState,
-) {
+fn merge_runner_state<R: ScriptRenderer + Sync>(runner: &HookRunner<'_, R>, state: &mut HookState) {
     for hook_name in runner.get_once_executed() {
         state.mark_executed_once(hook_name);
     }

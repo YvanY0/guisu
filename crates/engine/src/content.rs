@@ -42,30 +42,9 @@ pub trait Decryptor: Send + Sync {
     fn decrypt_inline(&self, text: &str) -> Result<String, Self::Error>;
 }
 
-/// Trait for template rendering
-///
-/// Implementations of this trait provide template rendering capabilities.
-/// This allows engine to render templates without depending on the template crate.
-pub trait TemplateRenderer: Send + Sync {
-    /// Error type for rendering operations
-    type Error: std::error::Error + Send + Sync + 'static;
-
-    /// Render a template with the given context
-    ///
-    /// # Arguments
-    ///
-    /// * `template` - The template string
-    /// * `context` - Context data for rendering
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if template parsing or rendering fails (e.g., syntax error, missing variable)
-    ///
-    /// # Returns
-    ///
-    /// Rendered string or an error
-    fn render(&self, template: &str, context: &serde_json::Value) -> Result<String, Self::Error>;
-}
+// The template-rendering trait lives in `guisu_core` (`guisu_core::TemplateRenderer`).
+// There used to be a second one here with an associated error type; having two
+// traits with the same name meant the engine needed an adapter to bridge them.
 
 /// No-op decryptor for testing or when encryption is disabled
 pub struct NoOpDecryptor;
@@ -87,10 +66,12 @@ impl Decryptor for NoOpDecryptor {
 /// No-op renderer for testing or when templating is disabled
 pub struct NoOpRenderer;
 
-impl TemplateRenderer for NoOpRenderer {
-    type Error = std::io::Error;
-
-    fn render(&self, template: &str, _context: &serde_json::Value) -> Result<String, Self::Error> {
+impl guisu_core::TemplateRenderer for NoOpRenderer {
+    fn render_str(
+        &self,
+        template: &str,
+        _context: &serde_json::Value,
+    ) -> guisu_core::Result<String> {
         // Return template as-is
         Ok(template.to_owned())
     }
@@ -100,6 +81,7 @@ impl TemplateRenderer for NoOpRenderer {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+    use guisu_core::TemplateRenderer;
 
     #[test]
     fn test_noop_decryptor_decrypt() {
@@ -167,7 +149,9 @@ mod tests {
         let template = "Hello, {{ name }}!";
         let context = serde_json::json!({"name": "World"});
 
-        let result = renderer.render(template, &context).expect("Render failed");
+        let result = renderer
+            .render_str(template, &context)
+            .expect("Render failed");
         // NoOpRenderer should return template as-is without processing
         assert_eq!(result, template);
     }
@@ -178,7 +162,9 @@ mod tests {
         let template = "";
         let context = serde_json::json!({});
 
-        let result = renderer.render(template, &context).expect("Render failed");
+        let result = renderer
+            .render_str(template, &context)
+            .expect("Render failed");
         assert_eq!(result, "");
     }
 
@@ -188,7 +174,9 @@ mod tests {
         let template = "This is plain text without variables.";
         let context = serde_json::json!({});
 
-        let result = renderer.render(template, &context).expect("Render failed");
+        let result = renderer
+            .render_str(template, &context)
+            .expect("Render failed");
         assert_eq!(result, template);
     }
 
@@ -199,10 +187,14 @@ mod tests {
 
         // Context should be completely ignored
         let context1 = serde_json::json!({"key": "value"});
-        let result1 = renderer.render(template, &context1).expect("Render failed");
+        let result1 = renderer
+            .render_str(template, &context1)
+            .expect("Render failed");
 
         let context2 = serde_json::json!({"different": "data"});
-        let result2 = renderer.render(template, &context2).expect("Render failed");
+        let result2 = renderer
+            .render_str(template, &context2)
+            .expect("Render failed");
 
         assert_eq!(result1, template);
         assert_eq!(result2, template);
@@ -219,7 +211,9 @@ mod tests {
             }
         });
 
-        let result = renderer.render(template, &context).expect("Render failed");
+        let result = renderer
+            .render_str(template, &context)
+            .expect("Render failed");
         // Should return template as-is, not process it
         assert_eq!(result, template);
     }

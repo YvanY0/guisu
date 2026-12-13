@@ -378,20 +378,6 @@ impl guisu_core::TemplateRenderer for TemplateEngine {
             }
         })
     }
-
-    fn render_named_str(
-        &self,
-        name: &str,
-        template: &str,
-        context: &serde_json::Value,
-    ) -> guisu_core::Result<String> {
-        self.env
-            .render_named_str(name, template, Serde(context))
-            .map_err(|e| guisu_core::Error::TemplateRender {
-                path: name.to_owned(),
-                source: Box::new(crate::convert_minijinja_error(&e)),
-            })
-    }
 }
 
 #[cfg(test)]
@@ -798,7 +784,7 @@ mod tests {
             "value": 42
         });
 
-        let result = renderer.render_named_str("test.txt", "Value: {{ value }}", &context);
+        let result = renderer.render_str("Value: {{ value }}", &context);
         assert!(result.is_ok());
         assert_eq!(result.unwrap(), "Value: 42");
     }

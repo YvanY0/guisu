@@ -9,7 +9,8 @@
 //! The order is important: for `.j2.age` files, we decrypt first, then render.
 
 use crate::attr::FileAttributes;
-use crate::content::{Decryptor, TemplateRenderer};
+use crate::content::Decryptor;
+use guisu_core::TemplateRenderer;
 use guisu_core::path::AbsPath;
 use guisu_core::{Error, Result};
 use std::fs;
@@ -125,7 +126,7 @@ where
 
             let rendered =
                 self.renderer
-                    .render(&text, context)
+                    .render_str(&text, context)
                     .map_err(|e| Error::TemplateRender {
                         path: path_for_errors.to_owned(),
                         source: Box::new(e),
@@ -242,13 +243,11 @@ mod tests {
     }
 
     impl TemplateRenderer for MockRenderer {
-        type Error = Error;
-
-        fn render(
+        fn render_str(
             &self,
             _template: &str,
             _context: &serde_json::Value,
-        ) -> std::result::Result<String, Self::Error> {
+        ) -> guisu_core::Result<String> {
             *self.render_called.lock().unwrap() = true;
             if self.should_fail {
                 Err(Error::RenderingPipeline {

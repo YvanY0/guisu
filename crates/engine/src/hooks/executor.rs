@@ -56,7 +56,7 @@ struct SkipCheckResult {
 }
 
 /// Template rendering trait for hook scripts
-pub trait TemplateRenderer {
+pub trait ScriptRenderer {
     /// Render a template string
     ///
     /// # Errors
@@ -69,14 +69,14 @@ pub trait TemplateRenderer {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoOpRenderer;
 
-impl TemplateRenderer for NoOpRenderer {
+impl ScriptRenderer for NoOpRenderer {
     fn render(&self, input: &str) -> Result<String> {
         Ok(input.to_owned())
     }
 }
 
-/// Implement `TemplateRenderer` for closures
-impl<F> TemplateRenderer for F
+/// Implement `ScriptRenderer` for closures
+impl<F> ScriptRenderer for F
 where
     F: Fn(&str) -> Result<String>,
 {
@@ -105,7 +105,7 @@ fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// for mode=once and mode=onchange hooks.
 pub struct HookRunner<'a, R = NoOpRenderer>
 where
-    R: TemplateRenderer,
+    R: ScriptRenderer,
 {
     collections: &'a HookCollections,
     source_dir: &'a Path,
@@ -179,7 +179,7 @@ impl<'a> HookRunner<'a, NoOpRenderer> {
 
 impl<R> HookRunner<'_, R>
 where
-    R: TemplateRenderer + Sync,
+    R: ScriptRenderer + Sync,
 {
     /// Get the set of hooks with mode=once that were executed in this session
     ///
@@ -791,7 +791,7 @@ fn describe_error(error: &Error) -> String {
 /// ```
 pub struct HookRunnerBuilder<'a, R = NoOpRenderer>
 where
-    R: TemplateRenderer,
+    R: ScriptRenderer,
 {
     collections: &'a HookCollections,
     source_dir: &'a Path,
@@ -852,7 +852,7 @@ impl<'a> HookRunnerBuilder<'a, NoOpRenderer> {
     /// ```
     pub fn template_renderer<F>(self, renderer: F) -> HookRunnerBuilder<'a, F>
     where
-        F: TemplateRenderer,
+        F: ScriptRenderer,
     {
         HookRunnerBuilder {
             collections: self.collections,
@@ -867,7 +867,7 @@ impl<'a> HookRunnerBuilder<'a, NoOpRenderer> {
 
 impl<'a, R> HookRunnerBuilder<'a, R>
 where
-    R: TemplateRenderer,
+    R: ScriptRenderer,
 {
     /// Set persistent state for mode=once and mode=onchange hooks
     ///
