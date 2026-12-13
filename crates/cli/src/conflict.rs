@@ -228,29 +228,21 @@ impl ConflictHandler {
     /// Returns an error if reading the destination file fails
     pub fn detect_change_type(
         entry: &TargetEntry,
-        dest_abs: &AbsPath,
+        dest_content: Option<&[u8]>,
         last_written_hash: Option<&[u8]>,
         identities: &[guisu_crypto::Identity],
-    ) -> Result<Option<ChangeType>> {
+    ) -> Option<ChangeType> {
         // Only check files
         let TargetEntry::File {
             content: target_content,
             ..
         } = entry
         else {
-            return Ok(None);
+            return None;
         };
 
-        let dest_path = dest_abs.join(entry.path());
-
         // If destination doesn't exist, no conflict (will be created)
-        if !dest_path.as_path().exists() {
-            return Ok(None);
-        }
-
-        // Read actual content
-        let actual_content = fs::read(dest_path.as_path())
-            .with_context(|| format!("Failed to read destination file: {dest_path}"))?;
+        let actual_content = dest_content?;
 
         // Decrypt inline age: values in target_content before hashing (to match status behavior).
         // The content is borrowed, not copied: the previous version cloned
@@ -271,11 +263,11 @@ impl ConflictHandler {
             Some(decrypted) => guisu_engine::hash_content(decrypted.as_bytes()),
             None => guisu_engine::hash_content(target_content),
         };
-        let actual_hash = guisu_engine::hash_content(&actual_content);
+        let actual_hash = guisu_engine::hash_content(actual_content);
 
         // Use the unified three-way comparison function
         let result = compare_three_way(&target_hash, &actual_hash, last_written_hash);
-        Ok(result.into())
+        result.into()
     }
 
     /// Prompt user for action when a change is detected

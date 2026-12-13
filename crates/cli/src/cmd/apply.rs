@@ -8,7 +8,7 @@ use guisu_core::path::AbsPath;
 use guisu_engine::entry::TargetEntry;
 use guisu_engine::processor::ContentProcessor;
 use guisu_engine::state::{SourceState, TargetState};
-use guisu_engine::verify::{decrypt_inline_age_values, matches_dest};
+use guisu_engine::verify::{decrypt_inline_age_values, matches_dest_content, read_destination};
 use owo_colors::OwoColorize;
 use rayon::prelude::*;
 use std::fs;
@@ -356,7 +356,14 @@ fn handle_dry_run_entry(
     show_icons: bool,
     fail_on_decrypt_error: bool,
 ) -> Result<bool> {
-    let needs_update = entry_needs_update(entry, dest_path, identities, fail_on_decrypt_error)?;
+    let dest_content = read_destination(dest_path)?;
+    let needs_update = entry_needs_update(
+        entry,
+        dest_path,
+        dest_content.as_deref(),
+        identities,
+        fail_on_decrypt_error,
+    )?;
     if !needs_update {
         debug!(path = %entry.path(), "File is already up to date, skipping");
         return Ok(false);
@@ -379,12 +386,19 @@ fn handle_dry_run_entry(
 fn entry_needs_update(
     entry: &TargetEntry,
     dest_path: &AbsPath,
+    dest_content: Option<&[u8]>,
     identities: &[guisu_crypto::Identity],
     fail_on_decrypt_error: bool,
 ) -> Result<bool> {
     use guisu_engine::verify::MatchResult;
     Ok(matches!(
-        matches_dest(entry, dest_path, identities, fail_on_decrypt_error)?,
+        matches_dest_content(
+            entry,
+            dest_path,
+            dest_content,
+            identities,
+            fail_on_decrypt_error
+        )?,
         MatchResult::Missing | MatchResult::Modified
     ))
 }
@@ -401,18 +415,28 @@ fn handle_interactive_conflict(
     fail_on_decrypt_error: bool,
     force: bool,
 ) -> Result<bool> {
+    // Read the destination once. The conflict detection and the comparison
+    // both need its content.
+    let dest_content = read_destination(dest_path)?;
+
     // Force mode: skip conflict detection and apply directly
     if force {
-        return entry_needs_update(entry, dest_path, identities, fail_on_decrypt_error);
+        return entry_needs_update(
+            entry,
+            dest_path,
+            dest_content.as_deref(),
+            identities,
+            fail_on_decrypt_error,
+        );
     }
 
     let last_written_hash = get_last_written_hash(db, entry);
     let change_type = ConflictHandler::detect_change_type(
         entry,
-        dest_abs,
+        dest_content.as_deref(),
         last_written_hash.as_ref().map(|arr| &arr[..]),
         identities,
-    )?;
+    );
 
     if let Some(change_type) = change_type {
         match handler.prompt_action(entry, dest_abs, None, change_type)? {
@@ -432,6 +456,7 @@ fn handle_interactive_conflict(
         Ok(entry_needs_update(
             entry,
             dest_path,
+            dest_content.as_deref(),
             identities,
             fail_on_decrypt_error,
         )?)
@@ -448,19 +473,34 @@ fn handle_interactive_conflict(
 fn handle_non_interactive_conflict(
     db: &dyn guisu_engine::state::PersistentState,
     entry: &TargetEntry,
-    dest_abs: &AbsPath,
     dest_path: &AbsPath,
     identities: &[guisu_crypto::Identity],
     fail_on_decrypt_error: bool,
     force: bool,
     batch: &mut BatchOverrides,
 ) -> Result<bool> {
+    // Read the destination once. The conflict detection, the comparison and
+    // the preview all need its content, and a dotfile can be large.
+    let dest_content = read_destination(dest_path)?;
+
     // Force mode: skip all conflict detection and apply directly
     if force {
-        return entry_needs_update(entry, dest_path, identities, fail_on_decrypt_error);
+        return entry_needs_update(
+            entry,
+            dest_path,
+            dest_content.as_deref(),
+            identities,
+            fail_on_decrypt_error,
+        );
     }
 
-    if !entry_needs_update(entry, dest_path, identities, fail_on_decrypt_error)? {
+    if !entry_needs_update(
+        entry,
+        dest_path,
+        dest_content.as_deref(),
+        identities,
+        fail_on_decrypt_error,
+    )? {
         return Ok(false);
     }
 
@@ -475,10 +515,10 @@ fn handle_non_interactive_conflict(
     let last_written_hash = get_last_written_hash(db, entry);
     let change_type = ConflictHandler::detect_change_type(
         entry,
-        dest_abs,
+        dest_content.as_deref(),
         last_written_hash.as_ref().map(|arr| &arr[..]),
         identities,
-    )?;
+    );
 
     let Some(change_type) = change_type else {
         return Ok(true);
@@ -491,7 +531,7 @@ fn handle_non_interactive_conflict(
 
             // Render a diff before asking so the user has full context.
             // Binary files skip the diff and go straight to the same 5-option prompt.
-            if !render_conflict_diff(entry, dest_abs, identities) {
+            if !render_conflict_diff(entry, dest_path, dest_content.as_deref(), identities) {
                 println!(
                     "\n{}",
                     "Binary files differ — no preview available.".yellow()
@@ -508,7 +548,7 @@ fn handle_non_interactive_conflict(
                 // Re-render the diff with a separator so multiple views don't
                 // run together, then loop back to the prompt.
                 println!("\n{}\n", "─── diff ───".dimmed());
-                let _ = render_conflict_diff(entry, dest_abs, identities);
+                let _ = render_conflict_diff(entry, dest_path, dest_content.as_deref(), identities);
                 println!();
             };
 
@@ -560,7 +600,8 @@ fn build_conflict_prompt(entry: &TargetEntry, change_type: ChangeType) -> String
 /// (caller prints its own note).
 fn render_conflict_diff(
     entry: &TargetEntry,
-    dest_abs: &AbsPath,
+    dest_path: &AbsPath,
+    dest_content: Option<&[u8]>,
     identities: &[guisu_crypto::Identity],
 ) -> bool {
     let TargetEntry::File {
@@ -572,8 +613,7 @@ fn render_conflict_diff(
         return false;
     };
 
-    let dest_path = dest_abs.join(entry.path());
-    let Ok(actual_content) = fs::read(dest_path.as_path()) else {
+    let Some(actual_content) = dest_content else {
         return false;
     };
 
@@ -581,12 +621,12 @@ fn render_conflict_diff(
     let target_content = decrypt_inline_age_values(target_content, identities, false)
         .unwrap_or_else(|_| target_content.clone());
 
-    if is_binary(&target_content) || is_binary(&actual_content) {
+    if is_binary(&target_content) || is_binary(actual_content) {
         return false;
     }
 
     let target_str = String::from_utf8_lossy(&target_content);
-    let actual_str = String::from_utf8_lossy(&actual_content);
+    let actual_str = String::from_utf8_lossy(actual_content);
 
     let mut stdout = std::io::stdout();
     let _ = DiffViewer::new(DiffFormat::Unified, 3).display(
@@ -732,7 +772,6 @@ fn process_entries_sequential(
                 handle_non_interactive_conflict(
                     db,
                     entry,
-                    dest_abs,
                     &dest_path,
                     identities,
                     fail_on_decrypt_error,

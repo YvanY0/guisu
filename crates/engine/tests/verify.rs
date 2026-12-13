@@ -2,8 +2,15 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use guisu_core::path::AbsPath;
 use guisu_crypto::Identity;
-use guisu_engine::verify::decrypt_inline_age_values;
+use guisu_engine::entry::TargetEntry;
+use guisu_engine::hash_content;
+use guisu_engine::verify::{
+    MatchResult, decrypt_inline_age_values, matches_dest, matches_dest_content, read_destination,
+};
+use std::fs;
+use tempfile::TempDir;
 
 /// Build a file whose body carries one inline `age:` value.
 fn content_with_inline_age_value() -> Vec<u8> {
@@ -80,4 +87,96 @@ fn binary_content_is_untouched() {
     let result = decrypt_inline_age_values(content, &[], true).expect("should not fail");
 
     assert_eq!(result, content);
+}
+
+/// A destination that does not exist reads as "no content".
+#[test]
+fn read_destination_reports_a_missing_file() {
+    let temp = TempDir::new().expect("temp dir");
+    let path = AbsPath::new(fs::canonicalize(temp.path()).expect("canonicalize temp dir"))
+        .expect("absolute path")
+        .join(
+            &guisu_core::path::RelPath::new(std::path::PathBuf::from("nope.txt"))
+                .expect("rel path"),
+        );
+
+    let content = read_destination(&path).expect("read should not fail");
+
+    assert!(content.is_none(), "a missing file has no content");
+}
+
+/// Reading the destination and comparing against the content that was read
+/// gives the same verdict as comparing against the file directly.
+#[test]
+fn matches_dest_content_agrees_with_matches_dest() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = AbsPath::new(fs::canonicalize(temp.path()).expect("canonicalize")).expect("abs");
+    let rel = guisu_core::path::RelPath::new(std::path::PathBuf::from("file.txt")).expect("rel");
+    let path = root.join(&rel);
+
+    fs::write(path.as_path(), b"on disk").expect("write");
+
+    let content = b"on disk".to_vec();
+    let entry = TargetEntry::File {
+        path: rel.clone(),
+        content_hash: hash_content(&content),
+        content: content.clone(),
+        mode: None,
+    };
+
+    let direct = matches_dest(&entry, &path, &[], true).expect("direct comparison");
+    let content = read_destination(&path).expect("read");
+    let pre_read = matches_dest_content(&entry, &path, content.as_deref(), &[], true)
+        .expect("pre-read comparison");
+
+    assert_eq!(direct, pre_read);
+    assert_eq!(direct, MatchResult::Match);
+}
+
+/// A destination whose content differs from the target is "modified".
+#[test]
+fn matches_dest_content_reports_a_differing_file() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = AbsPath::new(fs::canonicalize(temp.path()).expect("canonicalize")).expect("abs");
+    let rel = guisu_core::path::RelPath::new(std::path::PathBuf::from("file.txt")).expect("rel");
+    let path = root.join(&rel);
+
+    fs::write(path.as_path(), b"on disk").expect("write");
+
+    let content = b"in the source".to_vec();
+    let entry = TargetEntry::File {
+        path: rel,
+        content_hash: hash_content(&content),
+        content,
+        mode: None,
+    };
+
+    let content = read_destination(&path).expect("read");
+    let verdict =
+        matches_dest_content(&entry, &path, content.as_deref(), &[], true).expect("comparison");
+
+    assert_eq!(verdict, MatchResult::Modified);
+}
+
+/// A destination that does not exist is "missing", not "modified".
+#[test]
+fn matches_dest_content_reports_a_missing_file() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = AbsPath::new(fs::canonicalize(temp.path()).expect("canonicalize")).expect("abs");
+    let rel = guisu_core::path::RelPath::new(std::path::PathBuf::from("nope.txt")).expect("rel");
+    let path = root.join(&rel);
+
+    let content = b"in the source".to_vec();
+    let entry = TargetEntry::File {
+        path: rel,
+        content_hash: hash_content(&content),
+        content,
+        mode: None,
+    };
+
+    let content = read_destination(&path).expect("read");
+    let verdict =
+        matches_dest_content(&entry, &path, content.as_deref(), &[], true).expect("comparison");
+
+    assert_eq!(verdict, MatchResult::Missing);
 }

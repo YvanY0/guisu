@@ -28,6 +28,28 @@ pub enum MatchResult {
     Modified,
 }
 
+/// Read the current content of a destination file.
+///
+/// `None` when the file does not exist.
+///
+/// The apply path needs the same content for the conflict detection and
+/// for the comparison, and a dotfile can be large. Reading it once and
+/// passing it around is cheaper than reading it again for each step.
+///
+/// # Errors
+///
+/// Returns an error if the file exists but cannot be read.
+pub fn read_destination(dest_path: &AbsPath) -> Result<Option<Vec<u8>>> {
+    match fs::read(dest_path.as_path()) {
+        Ok(content) => Ok(Some(content)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(crate::Error::FileRead {
+            path: dest_path.as_path().to_path_buf(),
+            source: e,
+        }),
+    }
+}
+
 /// Compare one `TargetEntry` against the destination path on disk.
 ///
 /// Returns `Match` if the entry would be a no-op for `apply`; any other
@@ -37,25 +59,52 @@ pub enum MatchResult {
 ///
 /// Returns an error only for unexpected I/O / decrypt failures, not for the
 /// "files differ" case (which is reported as `MatchResult::Modified`).
-#[allow(clippy::too_many_lines)]
 pub fn matches_dest(
     entry: &TargetEntry,
     dest_path: &AbsPath,
     identities: &[guisu_crypto::Identity],
     fail_on_decrypt_error: bool,
 ) -> Result<MatchResult> {
+    let content = read_destination(dest_path)?;
+    matches_dest_content(
+        entry,
+        dest_path,
+        content.as_deref(),
+        identities,
+        fail_on_decrypt_error,
+    )
+}
+
+/// Compare one `TargetEntry` against destination content that has already
+/// been read.
+///
+/// `content` is `None` when the destination does not exist.
+///
+/// # Errors
+///
+/// Returns an error only for unexpected decrypt failures, not for the
+/// "files differ" case (which is reported as `MatchResult::Modified`).
+#[allow(clippy::too_many_lines)]
+pub fn matches_dest_content(
+    entry: &TargetEntry,
+    dest_path: &AbsPath,
+    content: Option<&[u8]>,
+    identities: &[guisu_crypto::Identity],
+    fail_on_decrypt_error: bool,
+) -> Result<MatchResult> {
     match entry {
-        TargetEntry::File { content, mode, .. } => {
-            if !dest_path.as_path().exists() {
+        TargetEntry::File {
+            content: target,
+            mode,
+            ..
+        } => {
+            let Some(existing_content) = content else {
                 return Ok(MatchResult::Missing);
-            }
+            };
 
             let target_content_decrypted =
-                decrypt_inline_age_values(content, identities, fail_on_decrypt_error)?;
+                decrypt_inline_age_values(target, identities, fail_on_decrypt_error)?;
 
-            let Ok(existing_content) = fs::read(dest_path.as_path()) else {
-                return Ok(MatchResult::Modified);
-            };
             if existing_content != target_content_decrypted {
                 return Ok(MatchResult::Modified);
             }
