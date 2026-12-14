@@ -17,10 +17,10 @@ key.txt.age    ───►    key.txt (decrypted)──►  ~/key.txt      ◄�
 Source     →  Target     : decrypt .age, then render .j2
 Target     →  Destination: write to disk, apply mode
 Target     ↔  Persistent : hash target, store in db
-Target     ↔  Destination: three-way compare to detect Steady/Ahead/Behind/Conflict
+Target     ↔  Destination: compare content to decide whether to write
 ```
 
-The bold arrows show the **writes** the apply loop performs. The plain arrows are **reads** that drive the comparison.
+The bold arrows show the **writes** the apply loop performs. The persistent hash supports status reporting; normal apply compares target with destination and treats source as authoritative.
 
 | Store | Where it lives | Mutable? | Notes |
 | --- | --- | --- | --- |
@@ -31,15 +31,15 @@ The bold arrows show the **writes** the apply loop performs. The plain arrows ar
 
 ## Status types
 
-For each file under management, the engine computes a status by three-way-comparing target, destination, and the database hash. The status enum (`FileStatus`) is defined in the CLI crate (`crates/cli/src/cmd/status.rs`) and has five variants — there is no `Removed` variant; removals are expressed via `Metadata::remove` in `.guisu/state.toml` and processed in a pre-pass.
+For each managed file, `guisu status` computes a status by comparing target, destination, and the database hash. Normal `guisu apply` does not gate writes on this status; if target and destination differ, source is applied. The status enum (`FileStatus`) is defined in the CLI crate (`crates/cli/src/cmd/status.rs`) and has five variants. Removals are expressed via `Metadata::remove` in `.guisu/state.toml` and processed in an apply pre-pass.
 
 | Status | Label | Meaning | Default action |
 | --- | --- | --- | --- |
 | `Steady` | `[S]` | Target, destination, and last-applied hash all agree. | Skip. |
 | `Latent` | `[L]` | Destination missing — file is pending deployment. | Create. |
 | `Behind` | `[B]` | Source moved ahead of the last-applied state. | Apply. |
-| `Ahead` | `[A]` | Destination moved ahead of the last-applied state (local edits). | Overwrite (or prompt). |
-| `Conflict` | `[C]` | Both source and destination moved since the last apply. | Prompt (`--interactive`) or overwrite. |
+| `Ahead` | `[A]` | Destination moved ahead of the last-applied state (local edits). | Apply source; `-i` can review first. |
+| `Conflict` | `[C]` | Both source and destination moved since the last apply. | Apply source; `-i` can review first. |
 
 The conceptual mapping to chezmoi-style names: `Steady`≈synced, `Latent`≈added, `Behind`≈modified-in-source, `Ahead`≈modified-by-you, `Conflict`≈conflict.
 

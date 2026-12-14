@@ -1039,8 +1039,11 @@ fn print_other_changes(prev: &guisu_engine::hooks::Hook, current: &guisu_engine:
     }
 }
 
-/// Print one hook change detected by [`guisu_engine::hooks::diff_collections`].
-fn print_hook_change(change: &guisu_engine::hooks::HookChange<'_>, stage: &str) {
+/// Print one current-hook change detected by [`guisu_engine::hooks::diff_collections`].
+///
+/// Returns whether anything was printed. A hook that only exists in the last
+/// snapshot is not shown: `diff` reports the hooks that exist now.
+fn print_hook_change(change: &guisu_engine::hooks::HookChange<'_>, stage: &str) -> bool {
     use guisu_engine::hooks::HookChange;
 
     match change {
@@ -1063,31 +1066,9 @@ fn print_hook_change(change: &guisu_engine::hooks::HookChange<'_>, stage: &str) 
                     }
                 }
             }
+            true
         }
-        HookChange::Removed {
-            previous,
-            previous_body,
-        } => {
-            println!();
-            println!("  {} hook: {}", stage, previous.name.red());
-            if let Some(ref cmd) = previous.cmd {
-                println!("    {} cmd:", "-".red().bold());
-                for line in cmd.lines() {
-                    println!("      {} {}", "-".red(), line.red());
-                }
-            } else if let Some(ref script) = previous.script {
-                println!(
-                    "    {} script: {}",
-                    "-".red().bold(),
-                    display_script_name(script).red()
-                );
-                if let Some(body) = previous_body {
-                    for line in body.lines() {
-                        println!("      {} {}", "-".red(), line.red());
-                    }
-                }
-            }
-        }
+        HookChange::Removed { .. } => false,
         HookChange::Modified {
             previous,
             current,
@@ -1105,6 +1086,7 @@ fn print_hook_change(change: &guisu_engine::hooks::HookChange<'_>, stage: &str) 
                 current_body.as_deref(),
             );
             print_other_changes(previous, current);
+            true
         }
     }
 }
@@ -1141,7 +1123,7 @@ fn print_hooks_status(source_dir: &Path, config: &Config, db: &mut dyn Persisten
         ("pre", &collections.pre, &last.pre),
         ("post", &collections.post, &last.post),
     ] {
-        if current.is_empty() && previous.is_empty() {
+        if current.is_empty() {
             continue;
         }
         let changes = guisu_engine::hooks::diff_collections(
@@ -1152,8 +1134,9 @@ fn print_hooks_status(source_dir: &Path, config: &Config, db: &mut dyn Persisten
             &bodies.previous_bodies(previous.iter(), &state.onchange_rendered),
         );
         for change in &changes {
-            print_hook_change(change, stage);
-            any_hooks_printed = true;
+            if print_hook_change(change, stage) {
+                any_hooks_printed = true;
+            }
         }
     }
 

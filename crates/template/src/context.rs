@@ -535,7 +535,6 @@ mod tests {
                 icons: "auto".to_owned(),
                 diff_format: "unified".to_owned(),
                 context_lines: 3,
-                preview_lines: 20,
             },
         };
 

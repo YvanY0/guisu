@@ -71,8 +71,13 @@ guisu apply [FILES]... [FLAGS]
 | Flag | Effect |
 | --- | --- |
 | `--dry-run`, `-n` | Show planned changes without writing. |
-| `--force`, `-f` | Overwrite destination without prompting. |
-| `--interactive`, `-i` | Open the TUI for every conflict. |
+| `--force`, `-f` | Skip the interactive review and apply the source. |
+| `--interactive`, `-i` | Show each changed file's diff, then prompt to apply, skip, or quit. |
+
+By default, apply overwrites destination changes with source. Matching files
+are skipped. Use `-i` to review each file before it is written; `--force`
+applies the same files without that review. New files are created without a
+review, because there is no destination content to compare.
 
 Each file is written to a temporary file next to its destination and then
 renamed into place, so an interrupted run never leaves a half-written file

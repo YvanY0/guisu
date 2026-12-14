@@ -179,10 +179,6 @@ pub struct UiConfig {
     /// Number of context lines for diffs
     #[serde(default = "default_context_lines", rename = "contextLines")]
     pub context_lines: usize,
-
-    /// Number of lines to show in preview
-    #[serde(default = "default_preview_lines", rename = "previewLines")]
-    pub preview_lines: usize,
 }
 
 fn default_diff_format() -> String {
@@ -193,17 +189,12 @@ fn default_context_lines() -> usize {
     3
 }
 
-fn default_preview_lines() -> usize {
-    10
-}
-
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
             icons: IconMode::default(),
             diff_format: default_diff_format(),
             context_lines: default_context_lines(),
-            preview_lines: default_preview_lines(),
         }
     }
 }
@@ -1048,7 +1039,6 @@ mod tests {
         assert_eq!(config.icons, IconMode::Auto);
         assert_eq!(config.diff_format, "unified");
         assert_eq!(config.context_lines, 3);
-        assert_eq!(config.preview_lines, 10);
     }
 
     #[test]
@@ -1151,7 +1141,6 @@ symmetric = true
 icons = "always"
 diffFormat = "split"
 contextLines = 5
-previewLines = 20
 "#;
         let (_temp_dir, config_path) = create_test_config(toml);
         let config = Config::load(&config_path).unwrap();
@@ -1159,7 +1148,6 @@ previewLines = 20
         assert_eq!(config.ui.icons, IconMode::Always);
         assert_eq!(config.ui.diff_format, "split");
         assert_eq!(config.ui.context_lines, 5);
-        assert_eq!(config.ui.preview_lines, 20);
     }
 
     #[test]

@@ -28,7 +28,7 @@ Source state          Target state         Destination state
   key.txt.age    →     key.txt (decrypted) →  ~/key.txt
 ```
 
-A persistent [redb](https://docs.rs/redb) database tracks the content hash of the **target** state that was last successfully applied. On the next run, Guisu compares the new target against the on-disk destination against the database and produces a status for each file: `Steady`, `Latent`, `Behind`, `Ahead`, or `Conflict`. The interactive `--interactive` mode lets you resolve conflicts in a TUI.
+A persistent [redb](https://docs.rs/redb) database tracks the content hash of the **target** state that was last successfully applied. On the next run, Guisu compares the new target against the on-disk destination against the database and produces a status for each file: `Steady`, `Latent`, `Behind`, `Ahead`, or `Conflict`. A plain `apply` writes the source over the destination; the `--interactive` mode shows each changed file's diff and asks whether to apply, skip, or quit.
 
 ## How it compares
 

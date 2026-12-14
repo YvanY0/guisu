@@ -1,6 +1,6 @@
 # Data Flow
 
-This page traces the major commands through the layers. Each flow is the same shape: parse args → load config → load identities → read source → build target → compare with destination and database → resolve conflicts → write → update database.
+This page traces the major commands through the layers. Each flow is the same shape: parse args → load config → load identities → read source → build target → compare with destination → write changed entries → update database.
 
 ## `guisu apply`
 
@@ -14,15 +14,10 @@ The core command. Materialises source into destination. The flow is:
 6. **Build `TargetState`** — for each source entry, decrypt `.age` files and render `.j2` templates, again in parallel.
 7. **Open the redb database** at `${XDG_STATE_HOME:-~/.local/state}/guisu/state.db`.
 8. **For each entry in the target state** (sequential, so writes are deterministic):
-    1. Read the corresponding `DestinationState` entry (the actual file on disk).
-    2. Load the database entry (the last applied hash + mode).
-    3. Three-way compare the three to compute a `FileStatus` (`Steady` / `Latent` / `Behind` / `Ahead` / `Conflict`).
-    4. Resolve the status:
-        - `Steady` — skip.
-        - `Latent` / `Behind` / `Ahead` — write the target content with the target mode.
-        - `Conflict` — if `--interactive`, open the TUI; otherwise overwrite.
-        - User can also `Quit` from the TUI, which aborts the entire apply.
-    5. Update the database with the new hash and mode.
+    1. Read the corresponding destination content and compare it with the target.
+    2. Skip entries that already match. Otherwise, default apply writes the target, regardless of local destination edits.
+    3. With `--interactive`, display the current file's diff and ask whether to apply, skip, or quit; quit stops the run.
+    4. Update the database with the new hash and mode after a successful write.
 9. **Show stats** — counts of added / modified / skipped / errored entries.
 
 Steps 5 and 6 use rayon for parallel processing. Steps 8 and 9 are sequential so writes happen in a deterministic order and a mid-apply crash leaves the destination in a recoverable state.

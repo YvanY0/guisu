@@ -10,38 +10,22 @@ use guisu_engine::processor::ContentProcessor;
 use guisu_engine::state::{SourceState, TargetState};
 use guisu_engine::verify::{decrypt_inline_age_values, matches_dest_content, read_destination};
 use owo_colors::OwoColorize;
-use rayon::prelude::*;
 use std::fs;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use subtle::ConstantTimeEq;
 use tracing::{debug, info, warn};
 
 use crate::command::Command;
 use crate::common::RuntimeContext;
-use crate::conflict::{ChangeType, ConflictHandler, is_binary, select_action};
+use crate::conflict::{ConflictAction, ConflictHandler};
 use crate::stats::ApplyStats;
 use crate::ui::progress;
-use crate::ui::{ConflictAction, DiffFormat, DiffViewer};
 use crate::utils::filter::path_matches_any_filter;
 use crate::utils::path::SourceDirExt;
 
 // File permission constants
 const DEFAULT_SECURE_MODE: u32 = 0o600; // Default secure file mode (rw-------)
-
-/// Batch decisions made by the non-interactive conflict prompt.
-///
-/// Mirrors the `override_all` field on `ConflictHandler` for the `-i` path:
-/// when the user picks "All Override" / "All Skip" once, every subsequent
-/// file in this apply run honors the choice without re-prompting.
-#[derive(Default)]
-struct BatchOverrides {
-    /// Apply source over destination for every remaining drifted file.
-    override_all: bool,
-    /// Leave destination as-is for every remaining drifted file.
-    skip_all: bool,
-}
 
 /// Type alias for batch entry state data (path, content, mode)
 type BatchEntryData = (String, Vec<u8>, Option<u32>);
@@ -323,30 +307,6 @@ fn filter_entries_to_apply<'a>(
     entries.sort_by(|a, b| a.path().as_path().cmp(b.path().as_path()));
     entries
 }
-fn display_drift_warnings(drift_warnings: &[String]) {
-    if !drift_warnings.is_empty() {
-        println!("\n{}", "Configuration Drift Detected".yellow().bold());
-        println!(
-            "{}",
-            "The following files have been modified both locally and in the source:".yellow()
-        );
-        for warning in drift_warnings {
-            println!("  {} {}", "•".yellow(), warning.bright_white());
-        }
-        println!();
-        println!(
-            "{}",
-            "These local changes will be overwritten during apply.".yellow()
-        );
-        println!(
-            "{}",
-            "Consider backing up modified files or using interactive mode (-i) for control."
-                .dimmed()
-        );
-        println!();
-    }
-}
-
 /// Handle dry run mode for a single entry
 fn handle_dry_run_entry(
     entry: &TargetEntry,
@@ -403,8 +363,7 @@ fn entry_needs_update(
     ))
 }
 
-/// Handle interactive conflict resolution
-#[allow(clippy::too_many_arguments)]
+/// Review changed entries in interactive mode.
 fn handle_interactive_conflict(
     db: &dyn guisu_engine::state::PersistentState,
     entry: &TargetEntry,
@@ -413,89 +372,25 @@ fn handle_interactive_conflict(
     identities: &[guisu_crypto::Identity],
     handler: &mut ConflictHandler,
     fail_on_decrypt_error: bool,
-    force: bool,
 ) -> Result<bool> {
+    // Only files are reviewed: the other entry kinds have no diff to show,
+    // so they follow the plain changed-entry decision. Their comparison does
+    // not read the destination content, which for a directory would fail.
+    if !matches!(entry, TargetEntry::File { .. }) {
+        return entry_needs_update(entry, dest_path, None, identities, fail_on_decrypt_error);
+    }
+
     // Read the destination once. The conflict detection and the comparison
     // both need its content.
     let dest_content = read_destination(dest_path)?;
 
-    // Force mode: skip conflict detection and apply directly
-    if force {
-        return entry_needs_update(
-            entry,
-            dest_path,
-            dest_content.as_deref(),
-            identities,
-            fail_on_decrypt_error,
-        );
+    // Nothing on disk yet: there is no destination content to review, so the
+    // new file is created without a decision.
+    if dest_content.is_none() {
+        return Ok(true);
     }
 
-    let last_written_hash = get_last_written_hash(db, entry);
-    let change_type = ConflictHandler::detect_change_type(
-        entry,
-        dest_content.as_deref(),
-        last_written_hash.as_ref().map(|arr| &arr[..]),
-        identities,
-    );
-
-    if let Some(change_type) = change_type {
-        match handler.prompt_action(entry, dest_abs, None, change_type)? {
-            ConflictAction::Override => Ok(true),
-            ConflictAction::Skip => {
-                debug!(path = %entry.path(), "Skipping due to user choice");
-                println!("  {} {}", "⏭".yellow(), entry.path().bright_white());
-                Ok(false)
-            }
-            ConflictAction::Quit => {
-                info!("Apply operation cancelled by user");
-                Ok(false)
-            }
-            ConflictAction::AllSkip | ConflictAction::AllOverride | ConflictAction::Diff => Err(
-                anyhow::anyhow!("Unexpected conflict action returned from the single-file prompt"),
-            ),
-        }
-    } else {
-        Ok(entry_needs_update(
-            entry,
-            dest_path,
-            dest_content.as_deref(),
-            identities,
-            fail_on_decrypt_error,
-        )?)
-    }
-}
-
-/// Handle non-interactive conflict resolution with a multi-option prompt.
-///
-/// Every drifted file pops a 5-option dialog (Overwrite / Skip / All Override
-/// / All Skip / Quit) preceded by a unified diff so the user can decide with
-/// full context. The All-* choices are remembered in `batch` and honored for
-/// every remaining entry in this run.
-#[allow(clippy::too_many_arguments)]
-fn handle_non_interactive_conflict(
-    db: &dyn guisu_engine::state::PersistentState,
-    entry: &TargetEntry,
-    dest_path: &AbsPath,
-    identities: &[guisu_crypto::Identity],
-    fail_on_decrypt_error: bool,
-    force: bool,
-    batch: &mut BatchOverrides,
-) -> Result<bool> {
-    // Read the destination once. The conflict detection, the comparison and
-    // the preview all need its content, and a dotfile can be large.
-    let dest_content = read_destination(dest_path)?;
-
-    // Force mode: skip all conflict detection and apply directly
-    if force {
-        return entry_needs_update(
-            entry,
-            dest_path,
-            dest_content.as_deref(),
-            identities,
-            fail_on_decrypt_error,
-        );
-    }
-
+    // Nothing to write: the destination already matches the target.
     if !entry_needs_update(
         entry,
         dest_path,
@@ -506,14 +401,6 @@ fn handle_non_interactive_conflict(
         return Ok(false);
     }
 
-    // Honor batch decisions from earlier "All Override" / "All Skip" choices.
-    if batch.override_all {
-        return Ok(true);
-    }
-    if batch.skip_all {
-        return Ok(false);
-    }
-
     let last_written_hash = get_last_written_hash(db, entry);
     let change_type = ConflictHandler::detect_change_type(
         entry,
@@ -522,136 +409,19 @@ fn handle_non_interactive_conflict(
         identities,
     );
 
-    let Some(change_type) = change_type else {
-        return Ok(true);
-    };
-
-    match change_type {
-        ChangeType::SourceUpdate => Ok(true),
-        ChangeType::LocalModification | ChangeType::TrueConflict => {
-            let prompt_text = build_conflict_prompt(entry, change_type);
-
-            // Render a diff before asking so the user has full context.
-            // Binary files skip the diff and go straight to the same 5-option prompt.
-            if !render_conflict_diff(entry, dest_path, dest_content.as_deref(), identities) {
-                println!(
-                    "\n{}",
-                    "Binary files differ — no preview available.".yellow()
-                );
-            }
-
-            // Loop so the user can pick "Diff" to view a more detailed diff
-            // before committing.
-            let action = loop {
-                let picked = select_action(&prompt_text, true)?;
-                if !matches!(picked, ConflictAction::Diff) {
-                    break picked;
-                }
-                // Re-render the diff with a separator so multiple views don't
-                // run together, then loop back to the prompt.
-                println!("\n{}\n", "─── diff ───".dimmed());
-                let _ = render_conflict_diff(entry, dest_path, dest_content.as_deref(), identities);
-                println!();
-            };
-
-            match action {
-                ConflictAction::Override => Ok(true),
-                ConflictAction::Skip => Ok(false),
-                ConflictAction::AllOverride => {
-                    batch.override_all = true;
-                    Ok(true)
-                }
-                ConflictAction::AllSkip => {
-                    batch.skip_all = true;
-                    Ok(false)
-                }
-                ConflictAction::Quit | ConflictAction::Diff => {
-                    Err(anyhow::anyhow!("Apply cancelled by user"))
-                }
-            }
+    // `detect_change_type` compares content only. A file whose content
+    // matches but whose mode differs still needs a write, so it is reviewed
+    // with the "mode changed" label.
+    let action = handler.prompt_action(entry, dest_abs, change_type)?;
+    match action {
+        ConflictAction::Override => Ok(true),
+        ConflictAction::Skip => {
+            debug!(path = %entry.path(), "Skipping due to user choice");
+            println!("  {} {}", "⏭".yellow(), entry.path().bright_white());
+            Ok(false)
         }
+        ConflictAction::Quit => Err(anyhow::anyhow!("Apply cancelled by user")),
     }
-}
-
-/// Build the prompt text shown above the multi-option dialog.
-///
-/// Phrasing: "<path> has changed since guisu last wrote it"
-/// for local-only drifts, with a distinct prefix when both sides moved.
-fn build_conflict_prompt(entry: &TargetEntry, change_type: ChangeType) -> String {
-    match change_type {
-        ChangeType::LocalModification => {
-            format!(
-                "{} has changed since guisu last wrote it",
-                entry.path().bright_white()
-            )
-        }
-        ChangeType::TrueConflict => format!(
-            "{} has changed both in source and on disk",
-            entry.path().bright_white()
-        ),
-        ChangeType::SourceUpdate => {
-            // Unreachable — caller only routes the two conflict variants here.
-            format!("{} has a source update", entry.path().bright_white())
-        }
-    }
-}
-
-/// Render the source-vs-destination diff to stdout for a drifted file.
-///
-/// Returns `true` if a text diff was rendered, `false` if the file is binary
-/// (caller prints its own note).
-fn render_conflict_diff(
-    entry: &TargetEntry,
-    dest_path: &AbsPath,
-    dest_content: Option<&[u8]>,
-    identities: &[guisu_crypto::Identity],
-) -> bool {
-    let TargetEntry::File {
-        content: target_content,
-        mode: target_mode,
-        ..
-    } = entry
-    else {
-        return false;
-    };
-
-    let Some(actual_content) = dest_content else {
-        return false;
-    };
-
-    // Decrypt inline age: values so the preview shows plaintext.
-    let target_content = decrypt_inline_age_values(target_content, identities, false)
-        .unwrap_or_else(|_| target_content.clone());
-
-    if is_binary(&target_content) || is_binary(actual_content) {
-        return false;
-    }
-
-    let target_str = String::from_utf8_lossy(&target_content);
-    let actual_str = String::from_utf8_lossy(actual_content);
-
-    let mut stdout = std::io::stdout();
-    let _ = DiffViewer::new(DiffFormat::Unified, 3).display(
-        &mut stdout,
-        &actual_str,
-        &target_str,
-        "destination",
-        "source",
-    );
-    // Show mode diff if applicable
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let (Some(target_m), Ok(meta)) = (target_mode, fs::metadata(dest_path.as_path())) {
-            let actual_m = meta.permissions().mode();
-            if (target_m & 0o7777) != (actual_m & 0o7777) {
-                println!("\nold mode {actual_m:06o}");
-                println!("new mode {target_m:06o}");
-            }
-        }
-    }
-    let _ = target_mode; // suppress unused on non-unix
-    true
 }
 
 /// The path a destination file's content should actually be written to.
@@ -736,7 +506,6 @@ fn process_entries_sequential(
     dest_abs: &AbsPath,
     identities: &[guisu_crypto::Identity],
     conflict_handler: &mut Option<ConflictHandler>,
-    batch_overrides: &mut BatchOverrides,
     stats: &ApplyStats,
     show_icons: bool,
     dry_run: bool,
@@ -759,7 +528,7 @@ fn process_entries_sequential(
                 fail_on_decrypt_error,
             )?;
         } else {
-            let should_apply = if let Some(handler) = conflict_handler {
+            let should_apply = if !force && let Some(handler) = conflict_handler {
                 handle_interactive_conflict(
                     db,
                     entry,
@@ -768,17 +537,15 @@ fn process_entries_sequential(
                     identities,
                     handler,
                     fail_on_decrypt_error,
-                    force,
                 )?
             } else {
-                handle_non_interactive_conflict(
-                    db,
+                let dest_content = read_destination(&dest_path)?;
+                entry_needs_update(
                     entry,
                     &dest_path,
+                    dest_content.as_deref(),
                     identities,
                     fail_on_decrypt_error,
-                    force,
-                    batch_overrides,
                 )?
             };
 
@@ -912,26 +679,12 @@ impl Command for ApplyCommand {
             return Ok(ApplyStats::new());
         }
 
-        // Check for configuration drift (files modified by user AND source updated).
-        // The read-only backend borrow is scoped before sequential writes below.
-        if !self.dry_run && !has_named_target {
-            let drift_warnings = {
-                let database = context.database();
-                detect_config_drift(database, &entries_to_apply, &dest_abs)
-            };
-            display_drift_warnings(&drift_warnings);
-        }
-
         // Create conflict handler for interactive mode
         let mut conflict_handler = if self.interactive && !self.dry_run {
             Some(ConflictHandler::new(config.clone(), identities.clone()))
         } else {
             None
         };
-
-        // Track batch decisions ("All Override" / "All Skip") made by the
-        // non-interactive conflict prompt across all entries in this run.
-        let mut batch_overrides = BatchOverrides::default();
 
         // Sequential processing. `filter_entries_to_apply` already sorts
         // `entries_to_apply` by path, so output order is deterministic across
@@ -944,7 +697,6 @@ impl Command for ApplyCommand {
             &dest_abs,
             &identities,
             &mut conflict_handler,
-            &mut batch_overrides,
             &stats,
             show_icons,
             self.dry_run,
@@ -1234,78 +986,6 @@ fn print_error_entry(entry: &TargetEntry, error: &anyhow::Error, use_nerd_fonts:
     );
 }
 
-/// Detect configuration drift for files
-///
-/// Returns a list of file paths where:
-/// 1. The user has modified the file locally (actual != `last_written`)
-/// 2. The source has also been updated (target != `last_written`)
-///
-/// This indicates potential conflict where both local and source changes exist.
-fn detect_config_drift(
-    db: &dyn guisu_engine::state::PersistentState,
-    entries: &[&TargetEntry],
-    dest_abs: &AbsPath,
-) -> Vec<String> {
-    // Parallel processing of drift detection (3x blake3 hash per file = CPU-intensive)
-    entries
-        .par_iter()
-        .filter_map(|entry| {
-            // Only check files
-            let TargetEntry::File {
-                content: target_content,
-                content_hash: target_hash,
-                ..
-            } = entry
-            else {
-                return None;
-            };
-
-            let dest_path = dest_abs.join(entry.path());
-
-            // Skip if destination doesn't exist
-            if !dest_path.as_path().exists() {
-                return None;
-            }
-
-            let path_str = entry.path().as_path().to_str()?;
-            let last_written_state = match guisu_engine::get_entry_state(db, path_str) {
-                Ok(Some(state)) => state,
-                Ok(None) => return None,
-                Err(e) => {
-                    warn!(path = %entry.path(), error = %e, "Failed to read entry state");
-                    return None;
-                }
-            };
-
-            let actual_content = match fs::read(dest_path.as_path()) {
-                Ok(content) => content,
-                Err(e) => {
-                    warn!(path = %path_str, error = %e, "Failed to read destination file");
-                    return None;
-                }
-            };
-
-            let actual_hash = guisu_engine::hash_content(&actual_content);
-
-            // Check for drift:
-            // 1. actual != last_written (user modified)
-            // 2. target != last_written (source updated)
-            // 3. target != actual (they're different)
-            //
-            // Use constant-time comparison for hashes to prevent timing side-channel attacks
-            let user_modified = !bool::from(actual_hash.ct_eq(&last_written_state.content_hash));
-            let source_updated = !bool::from(target_hash.ct_eq(&last_written_state.content_hash));
-            let contents_differ = target_content != &actual_content;
-
-            if user_modified && source_updated && contents_differ {
-                Some(path_str.to_owned())
-            } else {
-                None
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -1318,6 +998,176 @@ mod tests {
     use guisu_engine::entry::TargetEntry;
     use guisu_engine::hash_content;
     use tempfile::TempDir;
+
+    /// A persistent state that keeps everything in memory, so the apply loop
+    /// can be driven without a database file.
+    #[derive(Default)]
+    struct TestState {
+        entries: std::collections::BTreeMap<(String, Vec<u8>), Vec<u8>>,
+    }
+
+    impl guisu_engine::state::PersistentState for TestState {
+        fn get(&self, bucket: &str, key: &[u8]) -> guisu_core::Result<Option<Vec<u8>>> {
+            Ok(self
+                .entries
+                .get(&(bucket.to_owned(), key.to_vec()))
+                .cloned())
+        }
+
+        fn set(&mut self, bucket: &str, key: &[u8], value: &[u8]) -> guisu_core::Result<()> {
+            self.entries
+                .insert((bucket.to_owned(), key.to_vec()), value.to_vec());
+            Ok(())
+        }
+
+        fn set_batch(
+            &mut self,
+            bucket: &str,
+            entries: &[(&[u8], &[u8])],
+        ) -> guisu_core::Result<()> {
+            for (key, value) in entries {
+                self.set(bucket, key, value)?;
+            }
+            Ok(())
+        }
+
+        fn delete(&mut self, bucket: &str, key: &[u8]) -> guisu_core::Result<()> {
+            self.entries.remove(&(bucket.to_owned(), key.to_vec()));
+            Ok(())
+        }
+
+        fn delete_bucket(&mut self, bucket: &str) -> guisu_core::Result<()> {
+            self.entries.retain(|(name, _), _| name != bucket);
+            Ok(())
+        }
+
+        fn for_each(
+            &self,
+            bucket: &str,
+            f: &mut guisu_engine::state::PersistentStateVisitor<'_>,
+        ) -> guisu_core::Result<()> {
+            for ((name, key), value) in &self.entries {
+                if name == bucket {
+                    f(key, value)?;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// A reviewer that answers with a fixed action.
+    fn reviewer(action: ConflictAction) -> ConflictHandler {
+        let config = std::sync::Arc::new(guisu_config::Config::default());
+        ConflictHandler::with_chooser(config, std::sync::Arc::new(Vec::new()), move |_prompt| {
+            Ok(action)
+        })
+    }
+
+    /// A changed file: the destination holds something else than the source.
+    fn changed_entry(dest_dir: &AbsPath, name: &str) -> (TargetEntry, AbsPath) {
+        let rel = guisu_core::path::RelPath::new(name.into()).expect("invalid rel path");
+        let dest_path = dest_dir.join(&rel);
+        std::fs::write(dest_path.as_path(), b"local edit").expect("write destination");
+
+        let content = b"source content".to_vec();
+        let entry = TargetEntry::File {
+            path: rel,
+            content_hash: hash_content(&content),
+            content,
+            mode: None,
+        };
+        (entry, dest_path)
+    }
+
+    /// Skip leaves the destination as it is.
+    #[test]
+    fn interactive_review_skip_leaves_the_destination_alone() {
+        let temp = TempDir::new().expect("create temp dir");
+        let dest_dir = AbsPath::new(std::fs::canonicalize(temp.path()).expect("canonicalize"))
+            .expect("create AbsPath");
+        let (entry, dest_path) = changed_entry(&dest_dir, "file.txt");
+        let mut handler = reviewer(ConflictAction::Skip);
+
+        let should_apply = handle_interactive_conflict(
+            &TestState::default(),
+            &entry,
+            &dest_dir,
+            &dest_path,
+            &[],
+            &mut handler,
+            false,
+        )
+        .expect("review should succeed");
+
+        assert!(!should_apply, "skip must not write the file");
+        assert_eq!(
+            std::fs::read(dest_path.as_path()).expect("read destination"),
+            b"local edit"
+        );
+    }
+
+    /// Apply writes the source over the destination.
+    #[test]
+    fn interactive_review_override_writes_the_source() {
+        let temp = TempDir::new().expect("create temp dir");
+        let dest_dir = AbsPath::new(std::fs::canonicalize(temp.path()).expect("canonicalize"))
+            .expect("create AbsPath");
+        let (entry, dest_path) = changed_entry(&dest_dir, "file.txt");
+        let mut handler = reviewer(ConflictAction::Override);
+
+        let should_apply = handle_interactive_conflict(
+            &TestState::default(),
+            &entry,
+            &dest_dir,
+            &dest_path,
+            &[],
+            &mut handler,
+            false,
+        )
+        .expect("review should succeed");
+
+        assert!(should_apply, "override must write the file");
+    }
+
+    /// Quit stops the whole run: the entries after the reviewed one are left
+    /// untouched.
+    #[test]
+    fn interactive_review_quit_stops_the_run() {
+        let temp = TempDir::new().expect("create temp dir");
+        let dest_dir = AbsPath::new(std::fs::canonicalize(temp.path()).expect("canonicalize"))
+            .expect("create AbsPath");
+        let (first, first_dest) = changed_entry(&dest_dir, "a-first.txt");
+        let (second, second_dest) = changed_entry(&dest_dir, "b-second.txt");
+
+        let mut handler = Some(reviewer(ConflictAction::Quit));
+        let mut db = TestState::default();
+        let stats = ApplyStats::new();
+
+        let result = process_entries_sequential(
+            &mut db,
+            vec![&first, &second],
+            &dest_dir,
+            &[],
+            &mut handler,
+            &stats,
+            false,
+            false,
+            false,
+            false,
+        );
+
+        assert!(result.is_err(), "quit must abort the run");
+        assert_eq!(
+            std::fs::read(first_dest.as_path()).expect("read destination"),
+            b"local edit",
+            "the reviewed file must not be written"
+        );
+        assert_eq!(
+            std::fs::read(second_dest.as_path()).expect("read destination"),
+            b"local edit",
+            "files after the quit must not be written"
+        );
+    }
 
     // Tests for decrypt_inline_age_values
 
@@ -1853,38 +1703,21 @@ mod tests {
         }
     }
 
-    /// The spinner and drift-detection gates must still suppress work
-    /// for a single named path (they're per-entry noise gates — spinner
-    /// is meaningless for one entry, drift detection is expensive and
-    /// redundant when the user named exactly one file). Pin by name
-    /// `has_named_target` so the predicate reflects "positional argument
-    /// present" rather than the misleading "is single file" (which
-    /// misreads `apply ~/.config/zsh` as single-file when it's a
-    /// directory).
+    /// Progress spinners remain suppressed for a named target.
     #[test]
-    fn test_named_target_gates_remain_on_spinner_and_drift() {
+    fn test_named_target_gates_remain_on_spinners() {
         let src = include_str!("apply.rs");
-
-        let spinner_gate = src
-            .find("create_spinner(\"Reading source state...\")")
-            .expect("read-source spinner must exist");
-        let drift_gate = src
-            .find("detect_config_drift(database, &entries_to_apply, &dest_abs)")
-            .expect("drift detection call must exist");
-        let target_state_spinner = src
-            .find("create_spinner(\n            \"Processing templates and encrypted files...\",\n        )")
-            .or_else(|| src.find("Processing templates and encrypted files..."))
-            .expect("target-state spinner must exist");
-
-        for (label, idx) in [
-            ("read_source_state spinner", spinner_gate),
-            ("build_target_state spinner", target_state_spinner),
-            ("drift detection", drift_gate),
+        for needle in [
+            "create_spinner(\"Reading source state...\")",
+            "Processing templates and encrypted files...",
         ] {
+            let idx = src
+                .find(needle)
+                .unwrap_or_else(|| panic!("`{needle}` must exist in apply.rs"));
             let window = &src[idx.saturating_sub(160)..idx];
             assert!(
                 window.contains("has_named_target"),
-                "{label} must be gated on `has_named_target` (single named path is the off-switch)"
+                "spinner for {needle} must be gated on a named target"
             );
         }
     }

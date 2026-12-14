@@ -1,6 +1,6 @@
 //! Conflict resolution for apply command
 //!
-//! Handles three-state comparison (target, lastWritten, actual) and interactive prompts using ratatui.
+//! Handles three-state change classification and per-file interactive review.
 
 use anyhow::{Context, Result, anyhow};
 use guisu_core::path::AbsPath;
@@ -9,38 +9,36 @@ use owo_colors::OwoColorize;
 use std::fs;
 use subtle::ConstantTimeEq;
 
-use crate::ui::{
-    ChangePreview, ChangeSummary, ConflictAction, ConflictPrompt, DiffFormat, DiffViewer,
-};
+use crate::ui::{DiffFormat, DiffViewer};
 use guisu_config::Config;
 
 // File permission constants
 const PERM_MASK: u32 = 0o7777; // Permission bits mask (rwxrwxrwx)
 
-/// Present the standard multi-option conflict prompt and return the chosen action.
-///
-/// When `with_diff` is true, "Diff" is offered as the first option so callers
-/// can loop on it (show the full diff, then re-prompt), letting the user
-/// request a diff before committing.
-///
-/// Binary callers pass `false` because there is nothing meaningful to diff.
-/// Text-file callers pass `true` and handle the resulting `ConflictAction::Diff`
-/// by re-rendering the diff and looping.
-pub(crate) fn select_action(prompt: &str, with_diff: bool) -> Result<ConflictAction> {
+/// The diff viewer used by the review prompt.
+fn diff_viewer(config: &Config) -> DiffViewer {
+    let diff_format = config.ui.diff_format.parse().unwrap_or(DiffFormat::Unified);
+    DiffViewer::new(diff_format, config.ui.context_lines)
+}
+
+/// What the user chose for one reviewed file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConflictAction {
+    /// Write the source over the destination.
+    Override,
+    /// Leave the destination as it is.
+    Skip,
+    /// Stop the whole apply run.
+    Quit,
+}
+
+/// Present the concise apply/skip/quit prompt after displaying the diff.
+pub(crate) fn select_action(prompt: &str) -> Result<ConflictAction> {
     use std::io::Write;
 
     use dialoguer::{Select, theme::ColorfulTheme};
 
-    let mut options: Vec<&str> = vec![
-        "Overwrite - apply source changes",
-        "Skip - keep destination as-is",
-        "All Overwrite - apply source for all remaining",
-        "All Skip - keep all remaining as-is",
-        "Quit - exit operation",
-    ];
-    if with_diff {
-        options.insert(0, "Diff - view full changes");
-    }
+    let options = ["Apply source changes", "Skip this file", "Quit apply"];
 
     // console (dialoguer's input backend) only parses CSI arrow sequences
     // ("ESC [ A"). Terminals left in application cursor mode (smkx) — e.g.
@@ -53,35 +51,21 @@ pub(crate) fn select_action(prompt: &str, with_diff: bool) -> Result<ConflictAct
     stdout.flush().context("Failed to flush stdout")?;
     let selection = Select::with_theme(&ColorfulTheme::default())
         .with_prompt(prompt)
-        .items(&options)
+        .items(options)
         .default(0)
         .interact();
     write!(stdout, "\x1b[?1h\x1b=").context("Failed to write to stdout")?;
     stdout.flush().context("Failed to flush stdout")?;
     let selection = selection.context("Failed to read user input")?;
 
-    Ok(map_select_index(selection, with_diff))
+    Ok(map_select_index(selection))
 }
 
-/// Map a `dialoguer::Select` index to a `ConflictAction`, accounting for the
-/// optional leading "Diff" option.
-///
-/// Extracted from `select_action` so the mapping is testable without a TTY
-/// (dialoguer's `interact()` requires one).
-///
-/// Option ordering:
-///
-/// | `with_diff` | 0 | 1 | 2 | 3 | 4 | 5 |
-/// |---|---|---|---|---|---|---|
-/// | `false`     | Override | Skip | AllOverride | AllSkip | Quit | — |
-/// | `true`      | Diff | Override | Skip | AllOverride | AllSkip | Quit |
-fn map_select_index(selection: usize, with_diff: bool) -> ConflictAction {
-    match (with_diff, selection) {
-        (true, 0) => ConflictAction::Diff,
-        (false, 0) | (true, 1) => ConflictAction::Override,
-        (false, 1) | (true, 2) => ConflictAction::Skip,
-        (false, 2) | (true, 3) => ConflictAction::AllOverride,
-        (false, 3) | (true, 4) => ConflictAction::AllSkip,
+/// Extracted from `select_action` so the mapping is testable without a TTY.
+fn map_select_index(selection: usize) -> ConflictAction {
+    match selection {
+        0 => ConflictAction::Override,
+        1 => ConflictAction::Skip,
         _ => ConflictAction::Quit,
     }
 }
@@ -175,16 +159,19 @@ pub fn compare_three_way(
     }
 }
 
-/// Conflict handler that manages three-state comparison and user interaction
+/// How the user's choice is obtained: the prompt text in, the action out.
+type Chooser = Box<dyn FnMut(&str) -> Result<ConflictAction> + Send>;
+
+/// Per-file interactive apply reviewer
 pub struct ConflictHandler {
-    /// Whether to override all remaining conflicts
-    override_all: bool,
-    /// Configuration (shared, unused but kept for future use)
+    /// Configuration for diff formatting
     _config: std::sync::Arc<Config>,
     /// Diff viewer
     diff_viewer: DiffViewer,
     /// Age identities for decrypting inline age values
     identities: std::sync::Arc<Vec<guisu_crypto::Identity>>,
+    /// How the user's choice is obtained.
+    chooser: Chooser,
 }
 
 impl ConflictHandler {
@@ -194,14 +181,28 @@ impl ConflictHandler {
         config: std::sync::Arc<Config>,
         identities: std::sync::Arc<Vec<guisu_crypto::Identity>>,
     ) -> Self {
-        let diff_format = config.ui.diff_format.parse().unwrap_or(DiffFormat::Unified);
-        let diff_viewer = DiffViewer::new(diff_format, config.ui.context_lines);
-
         Self {
-            override_all: false,
+            diff_viewer: diff_viewer(&config),
             _config: config,
-            diff_viewer,
             identities,
+            chooser: Box::new(select_action),
+        }
+    }
+
+    /// Create a handler that takes the choice from `chooser` instead of the
+    /// terminal, so the interactive flow can be driven in tests.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_chooser(
+        config: std::sync::Arc<Config>,
+        identities: std::sync::Arc<Vec<guisu_crypto::Identity>>,
+        chooser: impl FnMut(&str) -> Result<ConflictAction> + Send + 'static,
+    ) -> Self {
+        Self {
+            diff_viewer: diff_viewer(&config),
+            _config: config,
+            identities,
+            chooser: Box::new(chooser),
         }
     }
 
@@ -270,110 +271,33 @@ impl ConflictHandler {
         result.into()
     }
 
-    /// Prompt user for action when a change is detected
-    ///
-    /// # Arguments
-    ///
-    /// * `entry` - The target entry with the change
-    /// * `dest_abs` - Absolute path to the destination directory
-    /// * `last_written_content` - Last written content from database (for merge)
-    /// * `change_type` - Type of change detected
-    ///
-    /// # Returns
-    ///
-    /// Returns the user's chosen action
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if:
-    /// - Reading file content fails
-    /// - Generating diff or preview fails
-    /// - User interaction (TUI prompt) fails
+    /// Show a file diff and ask whether to apply it, skip it, or quit.
     pub fn prompt_action(
         &mut self,
         entry: &TargetEntry,
         dest_abs: &AbsPath,
-        _last_written_content: Option<&[u8]>,
-        change_type: ChangeType,
+        change_type: Option<ChangeType>,
     ) -> Result<ConflictAction> {
-        // If override_all is set, always return Override
-        if self.override_all {
-            return Ok(ConflictAction::Override);
-        }
-
         let TargetEntry::File {
-            content: target_content,
-            mode: _target_mode,
-            ..
+            mode: _target_mode, ..
         } = entry
         else {
             return Err(anyhow!("Cannot handle conflict for non-file entry"));
         };
 
-        // Decrypt inline age: values in target_content before displaying
-        let target_content = self.decrypt_inline_age_values(target_content);
-
-        let dest_path = dest_abs.join(entry.path());
-        let actual_content = fs::read(dest_path.as_path())
-            .with_context(|| format!("Failed to read destination file: {dest_path}"))?;
-
-        // Check if binary
-        if is_binary(&target_content) || is_binary(&actual_content) {
-            // Use appropriate messaging based on change type
-            let title = match change_type {
-                ChangeType::LocalModification => "Local modification:",
-                ChangeType::SourceUpdate => "Source updated:",
-                ChangeType::TrueConflict => "Conflict:",
-            };
-
-            println!(
-                "\n{} {} (binary file)",
-                title.yellow().bold(),
-                entry.path().bright_white()
-            );
-            println!("{}", "Binary files cannot be merged or previewed.".dimmed());
-            println!("Choose Override to use source version, or Skip to keep destination.\n");
-
-            // Simple prompt for binary files
-            return Self::simple_prompt(entry);
-        }
-
-        // Generate change summary and preview
-        let target_str = String::from_utf8_lossy(&target_content);
-        let actual_str = String::from_utf8_lossy(&actual_content);
-
-        let summary = ChangeSummary::from_texts(&actual_str, &target_str);
-        // Show complete diff content (no line limit) for better review
-        let preview = ChangePreview::from_texts(&actual_str, &target_str, usize::MAX);
-
-        // Create and run interactive prompt with change type info
-        let mut prompt =
-            ConflictPrompt::new(entry.path().to_string(), summary, preview, change_type);
-
-        loop {
-            let action = prompt.run()?;
-
-            match action {
-                ConflictAction::Diff => {
-                    // Show full diff
-                    self.show_diff(entry, dest_abs)?;
-                    println!("\nPress Enter to continue...");
-                    let mut input = String::new();
-                    std::io::stdin().read_line(&mut input)?;
-                    // Continue prompting
-                }
-                ConflictAction::AllOverride => {
-                    self.override_all = true;
-                    return Ok(ConflictAction::Override);
-                }
-                other => return Ok(other),
-            }
-        }
-    }
-
-    /// Simple prompt for binary files (no preview/merge available)
-    fn simple_prompt(_entry: &TargetEntry) -> Result<ConflictAction> {
-        select_action("Binary file - choose action", false)
+        let change_label = match change_type {
+            Some(ChangeType::LocalModification) => "Destination changed",
+            Some(ChangeType::SourceUpdate) => "Source updated",
+            Some(ChangeType::TrueConflict) => "Both source and destination changed",
+            None => "Mode changed",
+        };
+        println!(
+            "\n{}: {}",
+            change_label.yellow().bold(),
+            entry.path().bright_white()
+        );
+        self.show_diff(entry, dest_abs)?;
+        (self.chooser)(&format!("Apply {}?", entry.path()))
     }
 
     /// Show a diff between target and actual states
@@ -691,31 +615,10 @@ mod tests {
     }
 
     #[test]
-    fn test_map_select_index_no_diff_variant() {
-        // Binary prompt — five options, no Diff.
-        assert_eq!(map_select_index(0, false), ConflictAction::Override);
-        assert_eq!(map_select_index(1, false), ConflictAction::Skip);
-        assert_eq!(map_select_index(2, false), ConflictAction::AllOverride);
-        assert_eq!(map_select_index(3, false), ConflictAction::AllSkip);
-        assert_eq!(map_select_index(4, false), ConflictAction::Quit);
-    }
-
-    #[test]
-    fn test_map_select_index_with_diff_variant() {
-        // Text prompt — Diff is the first option, shifting every other index by 1.
-        assert_eq!(map_select_index(0, true), ConflictAction::Diff);
-        assert_eq!(map_select_index(1, true), ConflictAction::Override);
-        assert_eq!(map_select_index(2, true), ConflictAction::Skip);
-        assert_eq!(map_select_index(3, true), ConflictAction::AllOverride);
-        assert_eq!(map_select_index(4, true), ConflictAction::AllSkip);
-        assert_eq!(map_select_index(5, true), ConflictAction::Quit);
-    }
-
-    #[test]
-    fn test_map_select_index_out_of_range_falls_back_to_quit() {
-        // Defensive default — anything past the offered options is treated as Quit
-        // so a malformed TTY selection can't silently apply.
-        assert_eq!(map_select_index(99, false), ConflictAction::Quit);
-        assert_eq!(map_select_index(usize::MAX, true), ConflictAction::Quit);
+    fn test_map_select_index_maps_apply_skip_quit() {
+        assert_eq!(map_select_index(0), ConflictAction::Override);
+        assert_eq!(map_select_index(1), ConflictAction::Skip);
+        assert_eq!(map_select_index(2), ConflictAction::Quit);
+        assert_eq!(map_select_index(usize::MAX), ConflictAction::Quit);
     }
 }

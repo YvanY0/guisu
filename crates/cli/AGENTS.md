@@ -31,6 +31,6 @@ Engine modules accessed via top-level re-exports: `guisu_engine::get_entry_state
 | `lib.rs` | CLI entry, `Commands` enum, `execute_command()` dispatch |
 | `command.rs` | `Command` trait definition |
 | `common.rs` | `RuntimeContext`, `ResolvedPaths` |
-| `conflict.rs` | Three-way conflict detection and resolution (pub(crate)) |
+| `conflict.rs` | Change classification and the per-file apply review prompt (pub(crate)) |
 | `stats.rs` | Output statistics types (pub(crate)) |
 | `cmd/apply.rs` | Apply command (largest, ~1500 lines) |

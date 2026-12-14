@@ -44,9 +44,8 @@ The full schema of `.guisu.toml`. Every key is optional; Guisu applies a default
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `icons` | enum | `auto` | `auto` / `always` / `never`. How `status` and `diff` mark file types. |
-| `diffFormat` | string | `"unified"` | One of `unified`, `split`, `inline`. Used by `diff` and the conflict TUI. |
+| `diffFormat` | string | `"unified"` | One of `unified`, `split`, `inline`. Used by `diff` and the interactive apply review. |
 | `contextLines` | integer | `3` | Lines of context around a change in diff output. |
-| `previewLines` | integer | `10` | Lines of preview in the conflict TUI. |
 
 ## `[edit]`
 

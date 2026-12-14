@@ -62,10 +62,6 @@ pub struct UiConfigInfo {
     /// Number of context lines for diffs
     #[serde(rename = "contextLines")]
     pub context_lines: usize,
-
-    /// Number of lines to show in preview
-    #[serde(rename = "previewLines")]
-    pub preview_lines: usize,
 }
 
 /// Convert from `guisu_config::Config` to `ConfigInfo`
@@ -89,7 +85,6 @@ impl From<&Config> for ConfigInfo {
                 },
                 diff_format: config.ui.diff_format.clone(),
                 context_lines: config.ui.context_lines,
-                preview_lines: config.ui.preview_lines,
             },
         )
     }
@@ -110,7 +105,6 @@ mod tests {
             icons: "auto".to_owned(),
             diff_format: "unified".to_owned(),
             context_lines: 3,
-            preview_lines: 20,
         };
 
         let config = ConfigInfo::new(age, bitwarden, ui);
@@ -120,7 +114,6 @@ mod tests {
         assert_eq!(config.ui.icons, "auto");
         assert_eq!(config.ui.diff_format, "unified");
         assert_eq!(config.ui.context_lines, 3);
-        assert_eq!(config.ui.preview_lines, 20);
     }
 
     #[test]
@@ -171,19 +164,17 @@ mod tests {
             icons: "always".to_owned(),
             diff_format: "split".to_owned(),
             context_lines: 5,
-            preview_lines: 30,
         };
         let serialized = serde_json::to_string(&ui).unwrap();
 
         // Check renamed fields
         assert!(serialized.contains("\"diffFormat\":\"split\""));
         assert!(serialized.contains("\"contextLines\":5"));
-        assert!(serialized.contains("\"previewLines\":30"));
+        assert!(!serialized.contains("previewLines"));
 
         // Should not contain Rust field names
         assert!(!serialized.contains("diff_format"));
         assert!(!serialized.contains("context_lines"));
-        assert!(!serialized.contains("preview_lines"));
     }
 
     #[test]
@@ -191,15 +182,13 @@ mod tests {
         let json = r#"{
             "icons": "never",
             "diffFormat": "inline",
-            "contextLines": 7,
-            "previewLines": 50
+            "contextLines": 7
         }"#;
         let ui: UiConfigInfo = serde_json::from_str(json).unwrap();
 
         assert_eq!(ui.icons, "never");
         assert_eq!(ui.diff_format, "inline");
         assert_eq!(ui.context_lines, 7);
-        assert_eq!(ui.preview_lines, 50);
     }
 
     #[test]
@@ -213,7 +202,6 @@ mod tests {
                 icons: "auto".to_owned(),
                 diff_format: "unified".to_owned(),
                 context_lines: 3,
-                preview_lines: 20,
             },
         };
 
@@ -225,7 +213,6 @@ mod tests {
         assert_eq!(deserialized.ui.icons, original.ui.icons);
         assert_eq!(deserialized.ui.diff_format, original.ui.diff_format);
         assert_eq!(deserialized.ui.context_lines, original.ui.context_lines);
-        assert_eq!(deserialized.ui.preview_lines, original.ui.preview_lines);
     }
 
     #[test]
@@ -263,7 +250,6 @@ mod tests {
         config.ui.icons = IconMode::Always;
         config.ui.diff_format = "split".to_owned();
         config.ui.context_lines = 10;
-        config.ui.preview_lines = 100;
 
         let info = ConfigInfo::from(&config);
 
@@ -272,7 +258,6 @@ mod tests {
         assert_eq!(info.ui.icons, "always");
         assert_eq!(info.ui.diff_format, "split");
         assert_eq!(info.ui.context_lines, 10);
-        assert_eq!(info.ui.preview_lines, 100);
     }
 
     #[test]
@@ -286,7 +271,6 @@ mod tests {
                 icons: "auto".to_owned(),
                 diff_format: "unified".to_owned(),
                 context_lines: 3,
-                preview_lines: 20,
             },
         };
 
@@ -308,7 +292,6 @@ mod tests {
                 icons: "never".to_owned(),
                 diff_format: "inline".to_owned(),
                 context_lines: 5,
-                preview_lines: 30,
             },
         };
 

@@ -1,38 +1,24 @@
 # Getting Started — `apply`
 
-`guisu apply` materialises the source state into the destination directory, applying templates, decrypting, and respecting conflict rules. It is the command you will run most often — usually via `guisu update` which is `git pull` + `apply`.
+`guisu apply` materialises the source state into the destination directory, applying templates and decrypting files. By default, source is authoritative: changed destination files are overwritten, and unchanged files are skipped. Use `-i` to review changes before applying. `guisu update` runs `git pull` followed by `apply`.
 
 ## Basic usage
 
 ```bash
 guisu apply                 # apply everything
 guisu apply --dry-run       # show what would change, do not write
-guisu apply --interactive   # prompt for conflicts in a TUI
-guisu apply --force         # overwrite destination without asking
+guisu apply -i              # review each file's diff before applying
+guisu apply --force         # apply without the interactive review
 guisu apply path1 path2     # apply only specific paths
 ```
 
-## How status is determined
+## What apply does
 
-For each file, Guisu compares three sources of truth:
-
-1. **Target** — the rendered, decrypted content the source state wants.
-2. **Destination** — the file currently on disk.
-3. **Database** — the content hash stored the last time `apply` succeeded (in `${XDG_STATE_HOME:-~/.local/state}/guisu/state.db`).
-
-The result is one of `Steady`, `Latent`, `Behind`, `Ahead`, or `Conflict`.
-
-| Status | Meaning | Default action |
-| --- | --- | --- |
-| `Steady` | Target, destination, and last-applied hash all agree. | Skip. |
-| `Latent` | Destination missing — pending deployment. | Create. |
-| `Behind` | Source moved ahead of the last-applied state. | Apply. |
-| `Ahead` | Destination moved ahead (local edits). | Overwrite (or prompt). |
-| `Conflict` | Both source and destination moved since the last apply. | Prompt (`--interactive`) or overwrite. |
+For each managed path, Guisu compares the rendered, decrypted source with the destination. If they differ or the destination is missing, `apply` writes the source version. Local destination edits are overwritten by default; the database's last-applied state is still used by `status` and other commands, but does not block a normal apply.
 
 ## Interactive mode
 
-`--interactive` opens a TUI for every conflict, showing a side-by-side diff and four actions: **Overwrite**, **Skip**, **View Diff**, **Quit**.
+`-i` handles changed files one at a time. It prints the file's diff, then offers **Apply**, **Skip**, or **Quit**. Quit stops the whole run. Files that already match the source are skipped, and new files are created without a review because there is no destination content to compare.
 
 ```bash
 guisu apply --interactive

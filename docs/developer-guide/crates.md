@@ -123,8 +123,8 @@ Binary + library. The binary entry point is `src/main.rs`, which delegates to `g
 | `cmd/` | One file per subcommand: `add.rs`, `age.rs`, `apply.rs`, `cat.rs`, `completion.rs`, `diff.rs`, `edit.rs`, `hooks.rs`, `ignored.rs`, `info.rs`, `init.rs`, `status.rs`, `templates.rs`, `update.rs`, `variables.rs`, `verify.rs`. |
 | `command.rs` | The `Command` trait implemented by every subcommand. |
 | `common.rs` | `RuntimeContext` — shared state (config, paths, etc.) passed to every command. |
-| `conflict.rs` | The interactive conflict TUI. |
-| `ui/` | Reusable TUI widgets. |
+| `conflict.rs` | Change classification and the per-file apply review prompt. |
+| `ui/` | Reusable TUI widgets: diff viewers, editors, progress indicators. |
 | `stats.rs` | `ApplyStats` — counted output of an apply. |
 
 ```rust

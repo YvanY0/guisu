@@ -36,7 +36,7 @@ Read row-by-row:
 | `guisu-template` | 2 | minijinja env, ~30 functions and filters, platform-aware context. |
 | `guisu-config` | 2 | `.guisu.toml` loading, per-platform variables, path resolution. |
 | `guisu-engine` | 3 | Three-state model, persistent redb state, parallel processing. |
-| `guisu-cli` | 4 | clap argument parsing, command implementations, conflict TUI. |
+| `guisu-cli` | 4 | clap argument parsing, command implementations, diff viewers. |
 
 ## Module map
 

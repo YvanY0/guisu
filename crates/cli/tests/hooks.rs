@@ -98,6 +98,66 @@ fn failing_hook_script_fails_without_a_framework_diagnostic() {
     );
 }
 
+/// `diff` only displays current hooks, not removed hooks from the last snapshot.
+#[cfg(unix)]
+#[test]
+#[serial]
+fn diff_omits_removed_hook_from_last_snapshot() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    let dest = temp.path().join("dest");
+    let hooks_dir = source.join(".guisu/hooks/pre");
+    fs::create_dir_all(&hooks_dir).unwrap();
+    fs::create_dir_all(&dest).unwrap();
+    write_config(&source);
+    fs::write(
+        hooks_dir.join("10-fail.toml"),
+        "name = \"fail\"\ncmd = \"true\"\n",
+    )
+    .unwrap();
+
+    let run_hooks = Command::cargo_bin("guisu")
+        .expect("guisu binary should build")
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .args([
+            "--source",
+            source.to_str().unwrap(),
+            "--dest",
+            dest.to_str().unwrap(),
+            "hooks",
+            "run",
+            "--yes",
+        ])
+        .output()
+        .expect("run hooks");
+    assert!(
+        run_hooks.status.success(),
+        "initial hook run should save a snapshot: {}",
+        String::from_utf8_lossy(&run_hooks.stderr)
+    );
+
+    fs::remove_file(hooks_dir.join("10-fail.toml")).unwrap();
+
+    let output = Command::cargo_bin("guisu")
+        .expect("guisu binary should build")
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .args([
+            "--source",
+            source.to_str().unwrap(),
+            "--dest",
+            dest.to_str().unwrap(),
+            "diff",
+        ])
+        .output()
+        .expect("run diff");
+    assert!(output.status.success(), "diff should succeed");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !stdout.contains("pre hook: fail"),
+        "removed hooks must not be shown; stdout: {stdout}"
+    );
+}
+
 /// A successful run reports success and exits zero.
 #[cfg(unix)]
 #[test]
