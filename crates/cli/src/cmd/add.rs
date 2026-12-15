@@ -745,10 +745,13 @@ fn detect_secrets(file_path: &Path, content: &[u8]) -> Option<String> {
         for cap in HIGH_ENTROPY_PATTERN.find_iter(&text).take(5) {
             let s = cap.as_str();
             if calculate_entropy(s) > 4.5 {
-                // Safe string slicing using char-based approach to avoid UTF-8 boundary issues
-                let preview: String = s.chars().take(32).collect();
+                // Never include token content in findings: report only the
+                // line number so the match cannot leak into output or logs.
+                let line_number = text
+                    .get(..cap.start())
+                    .map_or(1, |prefix| prefix.matches('\n').count() + 1);
                 findings.push(format!(
-                    "  • High-entropy string (potential token): {preview}..."
+                    "  • High-entropy string (potential token) detected at line {line_number}"
                 ));
                 break; // Only report one to avoid spam
             }
@@ -1317,15 +1320,53 @@ mod tests {
 
     #[test]
     fn test_detect_secrets_high_entropy_token() {
-        let content = b"token = abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let token = "Zx9Qm2Lp7Rt4Vw8Yb3Nc6Kd1Fh5Jg0Sa"; // betterleaks:allow
+        let content = format!("clean line\nvalue = {token}\n");
         let temp = TempDir::new().expect("Failed to create temp dir");
         let file_path = temp.path().join("config.txt");
 
-        let result = detect_secrets(&file_path, content);
+        let result = detect_secrets(&file_path, content.as_bytes());
 
         assert!(result.is_some());
         let findings = result.unwrap();
-        assert!(findings.contains("High-entropy") || findings.contains("token"));
+        assert!(
+            findings.contains("High-entropy"),
+            "high-entropy token should be reported: {findings}"
+        );
+        assert!(
+            findings.contains("line 2"),
+            "finding should include a non-revealing line number: {findings}"
+        );
+        assert!(
+            !findings.contains(token),
+            "full token must not leak into findings: {findings}"
+        );
+        assert!(
+            !findings.contains(token.get(..8).expect("token has at least 8 chars")),
+            "token preview must not leak into findings: {findings}"
+        );
+    }
+
+    #[test]
+    fn test_detect_secrets_categories_do_not_leak_values() {
+        let password = "Sup3rS3cretPassw0rd"; // betterleaks:allow
+        let api_key = "fake_key_for_testing_12345678";
+        let content = format!("password = {password}\napi_key = {api_key}\n");
+        let temp = TempDir::new().expect("Failed to create temp dir");
+        let file_path = temp.path().join("config.txt");
+
+        let findings = detect_secrets(&file_path, content.as_bytes()).expect("findings");
+
+        assert!(findings.contains("Password"), "findings: {findings}");
+        assert!(findings.contains("API Key"), "findings: {findings}");
+        assert!(
+            !findings.contains(password),
+            "password value must not leak: {findings}"
+        );
+        assert!(
+            !findings.contains(api_key),
+            "API key value must not leak: {findings}"
+        );
     }
 
     #[test]

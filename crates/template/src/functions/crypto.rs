@@ -1,14 +1,18 @@
 //! Cryptographic functions
 //!
-//! Provides functions for encryption, decryption, and hashing.
+//! Provides decryption and hashing helpers. Templates use pre-encrypted
+//! `age:` values (for example from `guisu age encrypt`) with the `decrypt`
+//! filter; encryption is intentionally not a template filter because age uses
+//! a random nonce and would make template output differ on every render.
 
-use guisu_crypto::{Identity, decrypt_inline, encrypt_inline};
+use guisu_crypto::{Identity, decrypt_inline};
 use std::sync::Arc;
 
 /// Decrypt an inline encrypted value: `age:base64(...)`
 ///
 /// This function decrypts values encrypted with the age encryption format.
-/// The encrypted value must be in the inline format produced by the `encrypt` filter.
+/// The encrypted value must be in the inline format produced by
+/// `guisu age encrypt` (or `guisu_crypto::encrypt_inline`).
 ///
 /// # Errors
 ///
@@ -20,72 +24,6 @@ pub fn decrypt(value: &str, identities: &Arc<Vec<Identity>>) -> Result<String, m
         minijinja::Error::new(
             minijinja::ErrorKind::InvalidOperation,
             format!("Decryption failed: {e}"),
-        )
-    })
-}
-
-/// Encrypt a plaintext value to inline encrypted format: `age:base64(...)`
-///
-/// This filter encrypts plaintext values using the age encryption format.
-/// The result is a compact single-line format suitable for embedding in config files.
-///
-/// # Usage
-///
-/// ```jinja2
-/// {# Encrypt a literal value #}
-/// DATABASE_PASSWORD={{ "my-secret-password" | encrypt }}
-///
-/// {# Encrypt an environment variable #}
-/// API_KEY={{ env("API_KEY") | encrypt }}
-///
-/// {# Encrypt a Bitwarden value #}
-/// JWT_SECRET={{ bitwardenFields("item", "MyApp", "jwt_secret") | encrypt }}
-///
-/// {# Can be combined with other filters #}
-/// TOKEN={{ env("TOKEN") | trim | encrypt }}
-/// ```
-///
-/// # Errors
-///
-/// Returns an error if:
-/// - No identities are available for encryption
-/// - Encryption fails
-///
-/// # Note
-///
-/// This filter requires that the `TemplateEngine` was created with `with_identities()`.
-/// If no identities are available, encryption will fail.
-///
-/// The encrypted value will be different each time (due to encryption nonce),
-/// even for the same plaintext.
-pub fn encrypt(value: &str, identities: &Arc<Vec<Identity>>) -> Result<String, minijinja::Error> {
-    if identities.is_empty() {
-        return Err(minijinja::Error::new(
-            minijinja::ErrorKind::InvalidOperation,
-            "No identity available for encryption.\n\
-            \n\
-            To fix this:\n\
-            1. Generate a new identity:  guisu age generate\n\
-            2. Or configure an existing identity in .guisu.toml:\n\
-            \n\
-            [age]\n\
-            identity = \"~/.config/guisu/key.txt\"  # Use post-quantum age key",
-        ));
-    }
-
-    let recipient = identities
-        .first()
-        .ok_or_else(|| {
-            minijinja::Error::new(
-                minijinja::ErrorKind::InvalidOperation,
-                "No age identity is available for encryption",
-            )
-        })?
-        .to_public();
-    encrypt_inline(value, &[recipient]).map_err(|e| {
-        minijinja::Error::new(
-            minijinja::ErrorKind::InvalidOperation,
-            format!("Encryption failed: {e}"),
         )
     })
 }

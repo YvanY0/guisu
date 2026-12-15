@@ -120,3 +120,40 @@ fn diff_output_order_is_stable_across_runs() {
         "the diff output must not change between runs"
     );
 }
+
+/// Directories and symlinks from the source tree are included in diff output.
+#[cfg(unix)]
+#[test]
+#[serial]
+fn diff_reports_directories_and_symlinks() {
+    let temp = TempDir::new().unwrap();
+    let (source, dest) = setup(temp.path(), &["file.txt"]);
+    let home = source.join("home");
+    fs::create_dir_all(home.join("emptydir")).unwrap();
+    std::os::unix::fs::symlink("missing-target", home.join("link")).unwrap();
+
+    let output = Command::cargo_bin("guisu")
+        .expect("guisu binary should build")
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .args([
+            "--source",
+            source.to_str().unwrap(),
+            "--dest",
+            dest.to_str().unwrap(),
+            "diff",
+        ])
+        .output()
+        .expect("run diff");
+
+    assert!(
+        output.status.success(),
+        "diff should succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("emptydir"), "stdout: {stdout}");
+    assert!(stdout.contains("New directory"), "stdout: {stdout}");
+    assert!(stdout.contains("link"), "stdout: {stdout}");
+    assert!(stdout.contains("New symlink"), "stdout: {stdout}");
+    assert!(stdout.contains("missing-target"), "stdout: {stdout}");
+}

@@ -44,7 +44,7 @@ Recommended tools:
 
 ## CI & local hooks
 
-- `.github/workflows/rust.yml` runs `cargo fmt` / `check` / `clippy --all-features --locked` / `test --all-features` / `deny check` / `outdated` / `shear`. It auto-skips on PRs that don't touch Rust files. Cache uses `Swatinem/rust-cache@v2` with a `save-if` so PR forks don't write back to the shared cache namespace.
+- `.github/workflows/rust.yml` runs `cargo fmt` / `check` / `clippy --all-features --locked` / `test --all-features` plus coverage upload, `deny check`, `outdated`, and `shear` on Ubuntu. A separate cross-platform job runs `check` / `clippy` / `test` on macOS and Windows; coverage, deny, shear, and outdated stay on Ubuntu. It auto-skips on PRs that don't touch Rust files. Cache uses `Swatinem/rust-cache@v2` with a `save-if` so PR forks don't write back to the shared cache namespace.
 - `.github/workflows/zizmor.yml` audits every `.github/workflows/*.yml` for unsafe GH Actions patterns (unpinned actions, script-injection sinks, excessive permissions). It only runs when the workflow directory itself changes.
 - `.pre-commit-config.yaml` runs lint hooks (nixfmt, taplo, betterleaks, typos, commitlint) on the `pre-commit` stage and cargo `fmt` / `clippy` / `check` / `test` / `deny` on the `pre-push` stage. Run from a terminal via `prek` or `pre-commit`.
 

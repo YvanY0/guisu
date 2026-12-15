@@ -91,6 +91,27 @@ pub fn show(config: &Config) -> Result<()> {
     Ok(())
 }
 
+/// Resolve recipients for `guisu age encrypt`.
+///
+/// Explicit `--recipients` win. Otherwise configured `[age] recipient(s)` are
+/// preferred, falling back to public keys derived from all configured
+/// identities only when no recipients are configured.
+fn resolve_encrypt_recipients(
+    recipient_strs: &[String],
+    config: &Config,
+) -> Result<Vec<Recipient>> {
+    if !recipient_strs.is_empty() {
+        return recipient_strs
+            .iter()
+            .map(|value| value.parse::<Recipient>())
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .context("Failed to parse post-quantum recipient");
+    }
+
+    let identities = config.age_identities()?;
+    Ok(config.age_encryption_recipients(&identities)?)
+}
+
 /// Encrypt and print an inline value.
 ///
 /// # Errors
@@ -102,19 +123,7 @@ pub fn encrypt(
     recipient_strs: &[String],
     config: &Config,
 ) -> Result<()> {
-    let recipients = if recipient_strs.is_empty() {
-        config
-            .age_identities()?
-            .iter()
-            .map(Identity::to_public)
-            .collect()
-    } else {
-        recipient_strs
-            .iter()
-            .map(|value| value.parse::<Recipient>())
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .context("Failed to parse post-quantum recipient")?
-    };
+    let recipients = resolve_encrypt_recipients(recipient_strs, config)?;
 
     let plaintext = match value {
         Some(value) if !interactive => value,
@@ -173,8 +182,6 @@ fn load_migration_identities(
 /// Scan the source tree for encrypted files and inline encrypted values.
 fn scan_encrypted_files(source_dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     println!("{}", "Scanning for encrypted files...".dimmed());
-    let inline_pattern = regex::Regex::new(r"age:[A-Za-z0-9+/]+=*")
-        .context("Invalid built-in inline age pattern")?;
     let mut encrypted_files = Vec::new();
     let mut inline_files = Vec::new();
 
@@ -188,7 +195,7 @@ fn scan_encrypted_files(source_dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>
         if path.extension().is_some_and(|extension| extension == "age") {
             encrypted_files.push(path);
         } else if std::fs::read_to_string(&path)
-            .is_ok_and(|content| content.contains("age:") && inline_pattern.is_match(&content))
+            .is_ok_and(|content| guisu_crypto::has_inline_encrypted_values(&content))
         {
             inline_files.push(path);
         }
@@ -415,6 +422,10 @@ fn migrate_inline_file(
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![expect(
+        clippy::indexing_slicing,
+        reason = "tests use known fixture indexes; production code is checked"
+    )]
     use super::*;
     use guisu_crypto::encrypt_inline;
     use tempfile::TempDir;
@@ -535,5 +546,96 @@ mod tests {
         let decrypted = guisu_crypto::decrypt_file_content(&migrated, &[new_identity]).unwrap();
         assert!(decrypted.contains("secret"));
         assert!(decrypted.contains("plain = unchanged"));
+    }
+
+    fn config_with_identity(temp: &TempDir) -> (Config, Identity) {
+        let identity = Identity::generate();
+        let path = temp.path().join("key.txt");
+        IdentityFile::save(&path, std::slice::from_ref(&identity)).unwrap();
+        let mut config = Config::default();
+        config.age.identity = Some(path);
+        (config, identity)
+    }
+
+    #[test]
+    fn encrypt_recipients_prefer_configured_recipients_over_identities() {
+        let temp = TempDir::new().unwrap();
+        let (mut config, identity) = config_with_identity(&temp);
+        let configured_identity = Identity::generate();
+        let configured_recipient = configured_identity.to_public();
+        config.age.recipient = Some(configured_recipient.to_string());
+
+        let recipients = resolve_encrypt_recipients(&[], &config).unwrap();
+
+        assert_eq!(recipients.len(), 1);
+        assert_eq!(recipients[0].to_string(), configured_recipient.to_string());
+        assert_ne!(recipients[0].to_string(), identity.to_public().to_string());
+    }
+
+    #[test]
+    fn encrypt_recipients_fall_back_to_all_identities() {
+        let temp = TempDir::new().unwrap();
+        let (config, identity) = config_with_identity(&temp);
+
+        let recipients = resolve_encrypt_recipients(&[], &config).unwrap();
+
+        assert_eq!(recipients.len(), 1);
+        assert_eq!(recipients[0].to_string(), identity.to_public().to_string());
+    }
+
+    #[test]
+    fn encrypt_recipients_use_explicit_recipients_first() {
+        let temp = TempDir::new().unwrap();
+        let (mut config, identity) = config_with_identity(&temp);
+        let configured_identity = Identity::generate();
+        config.age.recipient = Some(configured_identity.to_public().to_string());
+        let explicit_identity = Identity::generate();
+        let explicit_recipient = explicit_identity.to_public();
+
+        let recipients =
+            resolve_encrypt_recipients(&[explicit_recipient.to_string()], &config).unwrap();
+
+        assert_eq!(recipients.len(), 1);
+        assert_eq!(recipients[0].to_string(), explicit_recipient.to_string());
+        assert_ne!(recipients[0].to_string(), identity.to_public().to_string());
+        assert_ne!(
+            recipients[0].to_string(),
+            configured_identity.to_public().to_string()
+        );
+    }
+
+    #[test]
+    fn encrypt_recipients_report_missing_configuration() {
+        let temp = TempDir::new().unwrap();
+        let mut config = Config::default();
+        config.age.identity = Some(temp.path().join("does-not-exist.txt"));
+
+        assert!(resolve_encrypt_recipients(&[], &config).is_err());
+    }
+
+    #[test]
+    fn scan_encrypted_files_uses_true_inline_detection() {
+        let temp = TempDir::new().unwrap();
+        let source = temp.path().join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        let identity = Identity::generate();
+        let encrypted = encrypt_inline("secret", &[identity.to_public()]).unwrap();
+        let inline_file = source.join("config.txt");
+        let plain_file = source.join("plain.txt");
+        let age_file = source.join("secret.age");
+        std::fs::write(
+            &inline_file,
+            format!("image:foo\npassword = {encrypted}\nmessage: secret\n"),
+        )
+        .unwrap();
+        std::fs::write(&plain_file, "image:foo\nmessage: secret\nage:short\n").unwrap();
+        std::fs::write(&age_file, "encrypted").unwrap();
+
+        let (mut encrypted_files, mut inline_files) = scan_encrypted_files(&source).unwrap();
+        encrypted_files.sort();
+        inline_files.sort();
+
+        assert_eq!(encrypted_files, vec![age_file]);
+        assert_eq!(inline_files, vec![inline_file]);
     }
 }

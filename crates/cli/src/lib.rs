@@ -3,11 +3,13 @@
 //! This library contains all the CLI logic for guisu, making it reusable
 //! for testing and integration with other tools.
 
+pub(crate) mod backup;
 pub mod cmd;
 pub mod command;
 pub mod common;
 pub(crate) mod conflict;
 pub(crate) mod error;
+mod lock;
 pub(crate) mod logging;
 pub(crate) mod stats;
 pub(crate) mod target_state;
@@ -173,9 +175,15 @@ Examples:
     /// Generate shell completion script
     Completion(cmd::completion::CompletionCommand),
 
-    /// Manage hooks (run, list, show)
+    /// Manage hooks (run, list, show, plan)
     #[command(subcommand)]
     Hooks(HooksCommands),
+
+    /// Check the guisu setup for common problems
+    Doctor(cmd::doctor::DoctorCommand),
+
+    /// Restore files from a previous apply backup
+    Undo(cmd::undo::UndoCommand),
 
     /// Verify that the destination matches the source (CI-friendly exit codes)
     Verify(cmd::verify::VerifyCommand),
@@ -208,7 +216,8 @@ pub enum AgeCommands {
 
         /// Post-quantum age recipients to encrypt for.
         ///
-        /// If not specified, uses all identities from config.
+        /// If not specified, uses configured [age] recipient(s), falling back
+        /// to all identities from config.
         /// Can be specified multiple times to encrypt for multiple recipients.
         ///
         /// Example:
@@ -299,6 +308,13 @@ pub enum HooksCommands {
         /// Name of the hook to show
         name: String,
     },
+
+    /// Show which hooks would run and why, without executing them
+    Plan {
+        /// Output format (simple, json)
+        #[arg(short, long, default_value = "simple")]
+        format: String,
+    },
 }
 
 /// Main entry point for the CLI logic
@@ -385,29 +401,37 @@ fn handle_init_command(
         let config = load_config_with_template_support(config_path, &source_path, None)?;
 
         // Create ApplyCommand with default options (all files)
-        let apply_cmd = cmd::apply::ApplyCommand {
+        let mut apply_cmd = cmd::apply::ApplyCommand {
             files: vec![],
             dry_run: false,
             force: false,
             interactive: false,
+            backup: false,
         };
 
-        // Create RuntimeContext and execute
+        // Create RuntimeContext and execute with hooks
         let mut context = RuntimeContext::new(config, &source_path, dest_dir)?;
         context.set_config_file(config_path.map(std::path::Path::to_path_buf));
-        apply_cmd.execute(&mut context)?;
+        apply_with_hooks(&mut apply_cmd, &mut context, true)?;
     }
     Ok(())
 }
 
-/// Handle apply command with pre and post hooks
-fn handle_apply_command(
+/// Execute apply with optional pre/post hooks and print the existing summary
+///
+/// Shared by the top-level apply command, `init --apply`, and `update`
+/// so hook execution and failure handling cannot drift between entry
+/// points.
+///
+/// # Errors
+///
+/// Returns an error if applying fails, a hook cannot run, or a hook
+/// script fails.
+pub(crate) fn apply_with_hooks(
     apply_cmd: &mut cmd::apply::ApplyCommand,
     context: &mut RuntimeContext,
+    run_hooks: bool,
 ) -> Result<()> {
-    // Hooks should only run for global apply (no file arguments) and not in dry-run mode
-    let should_run_hooks = !apply_cmd.dry_run && apply_cmd.files.is_empty();
-
     // Clone the immutable config and snapshot source_dir so we can
     // release the borrow on `context` and pass `&mut` access to the
     // database for hooks.
@@ -417,7 +441,7 @@ fn handle_apply_command(
     let mut hook_outcome = guisu_engine::hooks::StageOutcome::default();
 
     // Handle pre-apply hooks
-    if should_run_hooks {
+    if run_hooks {
         hook_outcome.merge(cmd::hooks::handle_hooks_pre(
             &source_dir,
             &config,
@@ -432,7 +456,7 @@ fn handle_apply_command(
     // Database will be automatically closed when RuntimeContext is dropped
 
     // Handle post-apply hooks
-    if should_run_hooks {
+    if run_hooks {
         hook_outcome.merge(cmd::hooks::handle_hooks_post(
             &source_dir,
             &config,
@@ -501,7 +525,8 @@ fn execute_command(command: Commands, context: &mut RuntimeContext) -> Result<Ex
             // summary, so it has its own wrapper rather than going
             // through `dispatch_leaf`. Its default `exit_code` (0) is
             // already what we want.
-            handle_apply_command(&mut apply_cmd, &mut *context)?;
+            let run_hooks = !apply_cmd.dry_run && apply_cmd.files.is_empty();
+            apply_with_hooks(&mut apply_cmd, &mut *context, run_hooks)?;
             Ok(ExitCode::SUCCESS)
         }
         Commands::Diff(diff_cmd) => dispatch_leaf(&diff_cmd, context),
@@ -595,9 +620,16 @@ fn execute_command(command: Commands, context: &mut RuntimeContext) -> Result<Ex
                 HooksCommands::Show { name } => {
                     cmd::hooks::run_show(context.source_dir(), &context.config, &name)?;
                 }
+                HooksCommands::Plan { format } => {
+                    let config = context.config.clone();
+                    let source_dir = context.source_dir().to_path_buf();
+                    cmd::hooks::run_plan(&source_dir, &config, context.database_mut(), &format)?;
+                }
             }
             Ok(ExitCode::SUCCESS)
         }
+        Commands::Doctor(doctor_cmd) => dispatch_leaf(&doctor_cmd, context),
+        Commands::Undo(undo_cmd) => dispatch_leaf(&undo_cmd, context),
         Commands::Verify(verify_cmd) => dispatch_leaf(&verify_cmd, context),
     }
 }
@@ -637,6 +669,22 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
     // Load base config and determine directories
     let base_config = load_base_config(cli.config.as_deref(), cli.source.as_deref());
     let (source_dir, dest_dir) = determine_directories(&cli, &base_config)?;
+
+    // Serialize mutating commands so two guisu processes cannot interleave
+    // writes to the destination and the persistent state database.
+    let needs_lock = matches!(
+        &cli.command,
+        Commands::Apply(_)
+            | Commands::Update(_)
+            | Commands::Edit(_)
+            | Commands::Undo(_)
+            | Commands::Init { apply: true, .. }
+    );
+    let _process_lock = if needs_lock {
+        Some(lock::ProcessLock::acquire()?)
+    } else {
+        None
+    };
 
     // Handle init command separately (doesn't need config before directory creation)
     if let Commands::Init {
@@ -812,15 +860,17 @@ pub(crate) fn resolve_absolute_path(path: &std::path::Path) -> Result<guisu_core
 /// Handles both static `.guisu.toml` and templated `.guisu.toml.j2` configurations.
 ///
 /// For `.guisu.toml.j2` templates:
-/// - If database is provided, checks cache first using template hash
+/// - If database is provided, checks cache first using a key covering both
+///   template content and rendering context
 /// - Cache hit: Uses cached rendered config (avoids re-rendering)
-/// - Cache miss: Renders template with minimal context and caches result
-/// - Template rendering uses only system variables to avoid circular dependency
+/// - Cache miss: Renders template with system/env/guisu context and caches result
+/// - Config templates use system, environment, and guisu path information;
+///   user variables are not loaded yet because the config defines them
 ///
 /// This database-backed caching solves the circular dependency problem:
-/// - First load: Renders with minimal context, caches result
+/// - First load: Renders with system/env/guisu context, caches result
 /// - Subsequent loads: Uses cached config (fast path)
-/// - Cache invalidation: Automatic when template content changes (blake3 hash)
+/// - Cache invalidation: Automatic when template content or context changes (blake3 hash)
 ///
 /// # Arguments
 ///
@@ -904,24 +954,31 @@ fn load_rendered_config(
         )
     })?;
 
+    let context = build_config_template_context(source_dir);
+    let cache_key = config_template_cache_key(&template_content, &context).ok();
+
     // Try to use cached config if database is available
     let rendered_toml = if let Some(db) = database {
-        match guisu_engine::get_config_metadata(db) {
-            Ok(Some(metadata)) if metadata.template_matches(&template_content) => {
-                // Cache hit - use cached rendered config
-                metadata.rendered_config
+        let cached = match (&cache_key, guisu_engine::get_config_metadata(db)) {
+            (Some(key), Ok(Some(metadata))) if metadata.template_matches(key.as_str()) => {
+                Some(metadata.rendered_config)
             }
-            _ => {
-                // Cache miss or invalid - render and cache
-                let rendered = render_config_template(source_dir, &template_content)?;
+            _ => None,
+        };
+
+        if let Some(rendered) = cached {
+            rendered
+        } else {
+            let rendered = render_config_template(&template_content, &context)?;
+            if let Some(key) = &cache_key {
                 // Save to cache (ignore errors - caching is optional)
-                let _ = guisu_engine::save_config_metadata(db, &template_content, rendered.clone());
-                rendered
+                let _ = guisu_engine::save_config_metadata(db, key, rendered.clone());
             }
+            rendered
         }
     } else {
         // No database - render without caching
-        render_config_template(source_dir, &template_content)?
+        render_config_template(&template_content, &context)?
     };
 
     // Parse the rendered TOML and merge platform variables and ignores from
@@ -930,39 +987,80 @@ fn load_rendered_config(
         .context("Failed to parse rendered config")
 }
 
-/// Render config template with minimal context (system variables only)
+/// Build the context used to render config templates
 ///
-/// Uses a minimal template engine to avoid circular dependency:
-/// - No user variables (config not loaded yet)
-/// - No password manager integration (requires identities from config)
-/// - Only system info (OS, hostname, etc.)
-///
-/// # Arguments
-///
-/// * `source_dir` - The source directory
-/// * `template_content` - The template file content to render
-///
-/// # Returns
-///
-/// Rendered TOML configuration string
-fn render_config_template(source_dir: &std::path::Path, template_content: &str) -> Result<String> {
-    // Create a minimal template engine for rendering config template
-    // Use system variables only (no user variables since we haven't loaded config yet)
-    let engine = guisu_template::TemplateEngine::new();
-
-    // Create context with only system info
+/// Config templates see system, environment, and guisu path information.
+/// They do not see user variables because the config defining them has not
+/// been loaded yet.
+fn build_config_template_context(source_dir: &std::path::Path) -> guisu_template::TemplateContext {
     let working_tree = guisu_engine::git::find_working_tree(source_dir)
         .unwrap_or_else(|| source_dir.to_path_buf());
-    let context = guisu_template::TemplateContext::new().with_guisu_info(
+    guisu_template::TemplateContext::new().with_guisu_info(
         path_to_string(source_dir),
         path_to_string(&working_tree),
         path_to_string(&dirs::home_dir().unwrap_or_default()),
         "home".to_owned(),
-    );
+    )
+}
+
+/// Build the cache key covering template content and rendering context
+///
+/// Serializing the context through `serde_json::Value` sorts object keys, so
+/// environment and map iteration order cannot change the hash. The template
+/// content cannot collide with the fixed-length hash suffix.
+fn config_template_cache_key(
+    template_content: &str,
+    context: &guisu_template::TemplateContext,
+) -> Result<String> {
+    let context_value =
+        serde_json::to_value(context).context("Failed to serialize config template context")?;
+    let context_bytes =
+        serde_json::to_vec(&context_value).context("Failed to encode config template context")?;
+    let context_hash = guisu_engine::hash_content(&context_bytes);
+    let context_hex = to_hex(&context_hash);
+    Ok(format!(
+        "{template_content}\n--guisu-config-context--\n{context_hex}"
+    ))
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        let high = usize::from(byte >> 4);
+        let low = usize::from(byte & 0x0f);
+        if let (Some(high_char), Some(low_char)) = (HEX.get(high), HEX.get(low)) {
+            out.push(char::from(*high_char));
+            out.push(char::from(*low_char));
+        }
+    }
+    out
+}
+
+/// Render config template with the prebuilt config context
+///
+/// Uses a minimal template engine to avoid circular dependency:
+/// - No user variables (config not loaded yet)
+/// - No password manager integration (requires identities from config)
+/// - System, environment, and guisu path info only
+///
+/// # Arguments
+///
+/// * `template_content` - The template file content to render
+/// * `context` - The context built by [`build_config_template_context`]
+///
+/// # Returns
+///
+/// Rendered TOML configuration string
+fn render_config_template(
+    template_content: &str,
+    context: &guisu_template::TemplateContext,
+) -> Result<String> {
+    let engine = guisu_template::TemplateEngine::new();
 
     // Render the template
     engine
-        .render_str(template_content, &context)
+        .render_str(template_content, context)
         .context("Failed to render .guisu.toml.j2 template")
 }
 
@@ -1060,6 +1158,7 @@ mod tests {
             dry_run: true,
             force: false,
             interactive: false,
+            backup: false,
         };
         // should_run_hooks = !dry_run && files.is_empty()
         // !true && true = false
@@ -1071,6 +1170,7 @@ mod tests {
             dry_run: false,
             force: false,
             interactive: false,
+            backup: false,
         };
         assert!(!cmd.dry_run && cmd.files.is_empty());
 
@@ -1080,6 +1180,7 @@ mod tests {
             dry_run: false,
             force: false,
             interactive: false,
+            backup: false,
         };
         assert!(cmd.dry_run || !cmd.files.is_empty());
 
@@ -1089,7 +1190,107 @@ mod tests {
             dry_run: true,
             force: false,
             interactive: false,
+            backup: false,
         };
         assert!(cmd.dry_run || !cmd.files.is_empty());
+    }
+
+    #[test]
+    fn test_config_template_cache_invalidates_on_context_change() {
+        use guisu_engine::state::RedbPersistentState;
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let db_path = temp.path().join("state.redb");
+        let mut db = RedbPersistentState::new(&db_path).unwrap();
+
+        let template = "# source: {{ guisu.srcDir }}\n[general]\neditor = \"ok\"\n";
+
+        let source_a = temp.path().join("source-a");
+        let source_b = temp.path().join("source-b");
+        std::fs::create_dir_all(&source_a).unwrap();
+        std::fs::create_dir_all(&source_b).unwrap();
+        std::fs::write(source_a.join(".guisu.toml.j2"), template).unwrap();
+        std::fs::write(source_b.join(".guisu.toml.j2"), template).unwrap();
+        let path_a = source_a.to_string_lossy().into_owned();
+        let path_b = source_b.to_string_lossy().into_owned();
+
+        load_config_with_template_support(None, &source_a, Some(&mut db)).unwrap();
+        let rendered_a = guisu_engine::get_config_metadata(&db)
+            .unwrap()
+            .unwrap()
+            .rendered_config;
+        assert!(rendered_a.contains(path_a.as_str()));
+
+        // Same template content, different context: must not hit source A's cache.
+        load_config_with_template_support(None, &source_b, Some(&mut db)).unwrap();
+        let rendered_b = guisu_engine::get_config_metadata(&db)
+            .unwrap()
+            .unwrap()
+            .rendered_config;
+        assert!(rendered_b.contains(path_b.as_str()));
+        assert!(!rendered_b.contains(path_a.as_str()));
+
+        // Switching back invalidates B's cache entry as well.
+        load_config_with_template_support(None, &source_a, Some(&mut db)).unwrap();
+        let rendered_a_again = guisu_engine::get_config_metadata(&db)
+            .unwrap()
+            .unwrap()
+            .rendered_config;
+        assert!(rendered_a_again.contains(path_a.as_str()));
+        assert!(!rendered_a_again.contains(path_b.as_str()));
+    }
+
+    #[test]
+    fn test_config_template_cache_hits_for_identical_template_and_context() {
+        use guisu_engine::state::{CONFIG_METADATA_BUCKET, PersistentState, RedbPersistentState};
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let db_path = temp.path().join("state.redb");
+        let mut db = RedbPersistentState::new(&db_path).unwrap();
+
+        let source_dir = temp.path().join("source");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        std::fs::write(
+            source_dir.join(".guisu.toml.j2"),
+            "# source: {{ guisu.srcDir }}\n[general]\neditor = \"ok\"\n",
+        )
+        .unwrap();
+
+        load_config_with_template_support(None, &source_dir, Some(&mut db)).unwrap();
+
+        // Replace the cached render with a marker while keeping the stored key.
+        let mut metadata = guisu_engine::get_config_metadata(&db).unwrap().unwrap();
+        metadata.rendered_config = "[general]\neditor = \"from-cache\"\n".to_owned();
+        db.set(
+            CONFIG_METADATA_BUCKET,
+            b"config",
+            &metadata.to_bytes().unwrap(),
+        )
+        .unwrap();
+
+        let config = load_config_with_template_support(None, &source_dir, Some(&mut db)).unwrap();
+        assert_eq!(config.general.editor.as_deref(), Some("from-cache"));
+    }
+
+    #[test]
+    fn test_static_config_path_does_not_use_template_cache() {
+        use guisu_engine::state::RedbPersistentState;
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let db_path = temp.path().join("state.redb");
+        let mut db = RedbPersistentState::new(&db_path).unwrap();
+
+        let source_dir = temp.path().join("source");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        std::fs::write(
+            source_dir.join(".guisu.toml"),
+            "[general]\neditor = \"static\"\n",
+        )
+        .unwrap();
+
+        let config = load_config_with_template_support(None, &source_dir, Some(&mut db)).unwrap();
+
+        assert_eq!(config.general.editor.as_deref(), Some("static"));
+        assert!(guisu_engine::get_config_metadata(&db).unwrap().is_none());
     }
 }

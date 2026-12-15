@@ -8,10 +8,12 @@ use dialoguer::{Confirm, theme::ColorfulTheme};
 use guisu_config::Config;
 use guisu_core::platform::CURRENT_PLATFORM;
 use guisu_engine::hooks::{
-    HookLoader, HookRunner, HookStage, ScriptRenderer, StageOutcome, will_run,
+    HookLoader, HookMode, HookRunner, HookStage, ScriptRenderer, StageOutcome, render_script_body,
+    will_run,
 };
 use guisu_engine::state::{HookState, HookStatePersistence, PersistentState};
 use owo_colors::OwoColorize;
+use serde::Serialize;
 use std::io::IsTerminal;
 use std::path::Path;
 
@@ -268,6 +270,216 @@ pub fn run_list(source_dir: &Path, _config: &Config, format: &str) -> Result<()>
         );
         format_hook_list(&collections.post, platform, "•");
     }
+
+    Ok(())
+}
+
+/// One hook's planned outcome, rendered for simple or JSON output
+#[derive(Debug, Clone, Serialize)]
+struct HookPlanEntry {
+    stage: &'static str,
+    name: String,
+    order: i32,
+    mode: &'static str,
+    platforms: Vec<String>,
+    would_run: bool,
+    reason: String,
+}
+
+/// Full hook plan document for JSON output
+#[derive(Debug, Serialize)]
+struct HookPlan {
+    hooks_dir: std::path::PathBuf,
+    platform: String,
+    hooks: Vec<HookPlanEntry>,
+}
+
+#[must_use]
+fn hook_mode_name(mode: HookMode) -> &'static str {
+    match mode {
+        HookMode::Always => "always",
+        HookMode::Once => "once",
+        HookMode::OnChange => "onchange",
+    }
+}
+
+fn stage_rank(stage: &str) -> u8 {
+    match stage {
+        "pre" => 0,
+        _ => 1,
+    }
+}
+
+/// Render a hook's script or command body following the template rules
+fn hook_plan_content(
+    hook: &guisu_engine::hooks::config::Hook,
+    source_dir: &Path,
+    bodies: &HookBodies,
+) -> String {
+    if let Some(cmd) = &hook.cmd {
+        return match bodies.render(cmd) {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                tracing::warn!(
+                    hook = %hook.name,
+                    kind = "cmd",
+                    "Failed to render hook command template: {error}"
+                );
+                cmd.clone()
+            }
+        };
+    }
+
+    let Some(script) = &hook.script else {
+        return String::new();
+    };
+
+    let raw = match &hook.script_content {
+        Some(content) => content.clone(),
+        None => std::fs::read_to_string(source_dir.join(script)).unwrap_or_default(),
+    };
+
+    render_script_body(script, &raw, &|content| bodies.render(content))
+}
+
+/// Build deterministic plan entries sorted by stage, order, and name
+fn build_hook_plan_entries(
+    collections: &guisu_engine::hooks::HookCollections,
+    state: &HookState,
+    source_dir: &Path,
+    config: &Config,
+) -> Result<Vec<HookPlanEntry>> {
+    let platform = CURRENT_PLATFORM.os.as_str();
+    let bodies = HookBodies::new(source_dir, config)?;
+
+    let mut entries = Vec::new();
+    let stages: [(&'static str, &[guisu_engine::hooks::Hook]); 2] =
+        [("pre", &collections.pre), ("post", &collections.post)];
+    for (stage, hooks) in stages {
+        for hook in hooks {
+            let would_run_now = will_run(hook, platform, &state.once_executed);
+            let (would_run, reason) = if !would_run_now {
+                if hook.should_run_on(platform) {
+                    (false, "skipped: mode=once already executed".to_owned())
+                } else {
+                    (false, "skipped: platform mismatch".to_owned())
+                }
+            } else if hook.mode == HookMode::OnChange {
+                let content = hook_plan_content(hook, source_dir, &bodies);
+                let current_hash = guisu_engine::hash_content(content.as_bytes());
+                match state.onchange_hashes.get(hook.name.as_str()) {
+                    Some(stored) if stored == &current_hash => {
+                        (false, "skipped (unchanged)".to_owned())
+                    }
+                    Some(_) | None => (true, "would run (content changed)".to_owned()),
+                }
+            } else {
+                (true, "would run".to_owned())
+            };
+
+            entries.push(HookPlanEntry {
+                stage,
+                name: hook.name.as_str().to_owned(),
+                order: hook.order,
+                mode: hook_mode_name(hook.mode),
+                platforms: hook.platforms.clone(),
+                would_run,
+                reason,
+            });
+        }
+    }
+
+    entries.sort_by(|left, right| {
+        stage_rank(left.stage)
+            .cmp(&stage_rank(right.stage))
+            .then_with(|| left.order.cmp(&right.order))
+            .then_with(|| left.name.cmp(&right.name))
+    });
+
+    Ok(entries)
+}
+
+fn format_hook_plan_simple(source_dir: &Path, platform: &str, entries: &[HookPlanEntry]) -> String {
+    use std::fmt::Write;
+
+    let mut output = String::new();
+    let _ = writeln!(
+        output,
+        "Hooks directory: {}",
+        source_dir.hooks_dir().display()
+    );
+    let _ = writeln!(output, "Platform: {platform}");
+
+    if entries.is_empty() {
+        let _ = writeln!(output, "No hooks configured.");
+    } else {
+        for entry in entries {
+            let platforms = if entry.platforms.is_empty() {
+                "all".to_owned()
+            } else {
+                entry.platforms.join(",")
+            };
+            let _ = writeln!(
+                output,
+                "  [{}] {} (order: {}, mode: {}, platforms: {}): {}",
+                entry.stage, entry.name, entry.order, entry.mode, platforms, entry.reason
+            );
+        }
+    }
+
+    output.trim_end_matches('\n').to_owned()
+}
+
+fn format_hook_plan_json(
+    source_dir: &Path,
+    platform: &str,
+    entries: &[HookPlanEntry],
+) -> Result<String> {
+    let plan = HookPlan {
+        hooks_dir: source_dir.hooks_dir(),
+        platform: platform.to_owned(),
+        hooks: entries.to_vec(),
+    };
+    serde_json::to_string_pretty(&plan).context("Failed to serialize hook plan")
+}
+
+/// Show which hooks would run and why without executing them
+///
+/// Reads hooks for the current platform and the persisted hook state,
+/// renders hook bodies for `mode=onchange` comparison, and reports each
+/// hook's planned status. No hook is executed and no state is written.
+///
+/// # Errors
+///
+/// Returns an error if:
+/// - Loading hooks from the hooks directory fails
+/// - Loading hook state fails
+/// - Hook template rendering setup fails
+/// - JSON serialization fails
+pub fn run_plan(
+    source_dir: &Path,
+    config: &Config,
+    db: &mut dyn PersistentState,
+    format: &str,
+) -> Result<()> {
+    let platform = CURRENT_PLATFORM.os.as_str();
+    let loader = HookLoader::current_platform(source_dir);
+    let collections = loader
+        .load_if_exists()
+        .context("Failed to load hooks")?
+        .unwrap_or_default();
+
+    let mut persistence = HookStatePersistence::new(db);
+    let state = persistence.load()?;
+
+    let entries = build_hook_plan_entries(&collections, &state, source_dir, config)?;
+
+    let output = if format == "json" {
+        format_hook_plan_json(source_dir, platform, &entries)?
+    } else {
+        format_hook_plan_simple(source_dir, platform, &entries)
+    };
+    println!("{output}");
 
     Ok(())
 }
@@ -650,7 +862,12 @@ pub fn handle_hooks_post(
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![expect(
+        clippy::indexing_slicing,
+        reason = "tests index known JSON fixture keys"
+    )]
     use super::*;
+    use guisu_engine::state::HookState;
     use std::fs;
     use tempfile::TempDir;
 
@@ -1062,5 +1279,275 @@ failfast = false
             !error.to_string().contains("fail.sh"),
             "the script failure must stay silent; got {error}"
         );
+    }
+
+    fn plan_entry<'a>(entries: &'a [HookPlanEntry], name: &str) -> &'a HookPlanEntry {
+        entries
+            .iter()
+            .find(|entry| entry.name == name)
+            .unwrap_or_else(|| panic!("missing plan entry for {name}"))
+    }
+
+    fn write_plan_hooks(source_dir: &Path) {
+        let hooks_dir = source_dir.hooks_dir();
+        fs::create_dir_all(hooks_dir.join("pre/scripts")).unwrap();
+        fs::create_dir_all(hooks_dir.join("post")).unwrap();
+
+        let other_platform = if CURRENT_PLATFORM.os.as_str() == "darwin" {
+            "linux"
+        } else {
+            "darwin"
+        };
+
+        fs::write(
+            hooks_dir.join("pre/10-always.toml"),
+            r#"
+name = "always-hook"
+cmd = "touch plan-marker-created"
+order = 10
+"#,
+        )
+        .unwrap();
+        fs::write(
+            hooks_dir.join("pre/20-once.toml"),
+            r#"
+name = "once-hook"
+cmd = "touch once-marker"
+order = 20
+mode = "once"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            hooks_dir.join("pre/30-other.toml"),
+            format!(
+                "name = \"other-platform\"\ncmd = \"touch other-marker\"\norder = 30\nplatforms = [\"{other_platform}\"]\n"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            hooks_dir.join("pre/40-cmd-unchanged.toml"),
+            r#"
+name = "cmd-unchanged"
+cmd = "echo {{ guisu.rootEntry }}"
+order = 40
+mode = "onchange"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            hooks_dir.join("pre/50-cmd-changed.toml"),
+            r#"
+name = "cmd-changed"
+cmd = "echo changed-{{ guisu.rootEntry }}"
+order = 50
+mode = "onchange"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            hooks_dir.join("pre/60-cmd-first.toml"),
+            r#"
+name = "cmd-first"
+cmd = "echo first-{{ guisu.rootEntry }}"
+order = 60
+mode = "onchange"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            hooks_dir.join("pre/70-script.toml"),
+            r#"
+name = "script-unchanged"
+script = "scripts/echo.sh"
+order = 70
+mode = "onchange"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            hooks_dir.join("pre/scripts/echo.sh.j2"),
+            "#!/bin/sh\necho {{ guisu.rootEntry }}\n",
+        )
+        .unwrap();
+        fs::write(
+            hooks_dir.join("post/05-post.toml"),
+            r#"
+name = "post-hook"
+cmd = "true"
+order = 5
+"#,
+        )
+        .unwrap();
+    }
+
+    fn plan_fixture_state() -> HookState {
+        let mut state = HookState::new();
+        state.mark_executed_once("once-hook".to_owned());
+        state.update_onchange_hash(
+            "cmd-unchanged".to_owned(),
+            guisu_engine::hash_content(b"echo home"),
+        );
+        state.update_onchange_hash(
+            "cmd-changed".to_owned(),
+            guisu_engine::hash_content(b"old command content"),
+        );
+        state.update_onchange_hash(
+            "script-unchanged".to_owned(),
+            guisu_engine::hash_content(b"#!/bin/sh\necho home\n"),
+        );
+        state
+    }
+
+    #[test]
+    fn test_build_hook_plan_entries_statuses_and_order() {
+        let temp = TempDir::new().unwrap();
+        let source_dir = temp.path();
+        let config = Config::default();
+        write_plan_hooks(source_dir);
+        let state = plan_fixture_state();
+
+        let collections = HookLoader::current_platform(source_dir).load().unwrap();
+        let entries = build_hook_plan_entries(&collections, &state, source_dir, &config).unwrap();
+
+        assert_eq!(entries.len(), 8, "all hooks should be reported");
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "always-hook",
+                "once-hook",
+                "other-platform",
+                "cmd-unchanged",
+                "cmd-changed",
+                "cmd-first",
+                "script-unchanged",
+                "post-hook",
+            ],
+            "entries must sort by stage, order, and name"
+        );
+
+        let always = plan_entry(&entries, "always-hook");
+        assert!(always.would_run);
+        assert_eq!(always.reason, "would run");
+
+        let once = plan_entry(&entries, "once-hook");
+        assert!(!once.would_run);
+        assert_eq!(once.reason, "skipped: mode=once already executed");
+
+        let other = plan_entry(&entries, "other-platform");
+        assert!(!other.would_run);
+        assert_eq!(other.reason, "skipped: platform mismatch");
+
+        let unchanged = plan_entry(&entries, "cmd-unchanged");
+        assert!(!unchanged.would_run);
+        assert_eq!(unchanged.reason, "skipped (unchanged)");
+
+        let changed = plan_entry(&entries, "cmd-changed");
+        assert!(changed.would_run);
+        assert_eq!(changed.reason, "would run (content changed)");
+
+        let first_run = plan_entry(&entries, "cmd-first");
+        assert!(first_run.would_run);
+        assert_eq!(first_run.reason, "would run (content changed)");
+
+        let script = plan_entry(&entries, "script-unchanged");
+        assert!(!script.would_run);
+        assert_eq!(script.reason, "skipped (unchanged)");
+
+        let post = plan_entry(&entries, "post-hook");
+        assert!(post.would_run);
+        assert_eq!(post.stage, "post");
+    }
+
+    #[test]
+    fn test_hook_plan_simple_and_json_output() {
+        let temp = TempDir::new().unwrap();
+        let source_dir = temp.path();
+        let config = Config::default();
+        write_plan_hooks(source_dir);
+        let state = plan_fixture_state();
+        let collections = HookLoader::current_platform(source_dir).load().unwrap();
+        let entries = build_hook_plan_entries(&collections, &state, source_dir, &config).unwrap();
+
+        let simple = format_hook_plan_simple(source_dir, CURRENT_PLATFORM.os.as_str(), &entries);
+        assert!(
+            simple
+                .contains("[pre] always-hook (order: 10, mode: always, platforms: all): would run"),
+            "simple output should include fields and status: {simple}"
+        );
+        assert!(
+            simple.contains("skipped: mode=once already executed"),
+            "simple output should include skip reason: {simple}"
+        );
+
+        let json =
+            format_hook_plan_json(source_dir, CURRENT_PLATFORM.os.as_str(), &entries).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["platform"], CURRENT_PLATFORM.os.as_str());
+        let hooks = parsed["hooks"].as_array().unwrap();
+        assert_eq!(hooks.len(), entries.len());
+        let first = hooks.first().unwrap();
+        assert_eq!(first["stage"], "pre");
+        assert_eq!(first["name"], "always-hook");
+        assert_eq!(first["order"], 10);
+        assert_eq!(first["mode"], "always");
+        assert_eq!(first["platforms"], serde_json::json!([]));
+        assert_eq!(first["would_run"], true);
+        assert_eq!(first["reason"], "would run");
+    }
+
+    #[test]
+    fn test_run_plan_does_not_execute_or_mutate_state() {
+        use guisu_engine::state::{HookStatePersistence, RedbPersistentState};
+
+        let temp = TempDir::new().unwrap();
+        let source_dir = temp.path();
+        let config = Config::default();
+        write_plan_hooks(source_dir);
+        let state = plan_fixture_state();
+
+        let db_path = temp.path().join("state.redb");
+        let mut db = RedbPersistentState::new(&db_path).unwrap();
+        {
+            let mut persistence = HookStatePersistence::new(&mut db);
+            persistence.save(&state).unwrap();
+        }
+
+        run_plan(source_dir, &config, &mut db, "simple").unwrap();
+        run_plan(source_dir, &config, &mut db, "json").unwrap();
+
+        assert!(
+            !source_dir.join("plan-marker-created").exists(),
+            "plan must not execute hook commands"
+        );
+        assert!(
+            !source_dir.join("once-marker").exists(),
+            "plan must not execute mode=once hook commands"
+        );
+        assert!(
+            !source_dir.join("other-marker").exists(),
+            "plan must not execute skipped hook commands"
+        );
+
+        let mut persistence = HookStatePersistence::new(&mut db);
+        let after = persistence.load().unwrap();
+        assert_eq!(after, state, "plan must not mutate hook state");
+    }
+
+    #[test]
+    fn test_run_plan_no_hooks_directory() {
+        use guisu_engine::state::RedbPersistentState;
+
+        let temp = TempDir::new().unwrap();
+        let source_dir = temp.path();
+        let config = Config::default();
+        let db_path = temp.path().join("state.redb");
+        let mut db = RedbPersistentState::new(&db_path).unwrap();
+
+        run_plan(source_dir, &config, &mut db, "simple").unwrap();
+        run_plan(source_dir, &config, &mut db, "json").unwrap();
     }
 }

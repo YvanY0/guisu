@@ -64,11 +64,13 @@ editor = "{{ env("EDITOR") | default(value="nvim") }}"
 hostname = "{{ system.hostname }}"
 ```
 
-The file is rendered before being parsed, so the resulting TOML is what the rest of the system sees. The config crate itself does not render templates — the CLI layer renders `.guisu.toml.j2` and caches the result (keyed by template hash) in the state DB.
+The file is rendered before being parsed, so the resulting TOML is what the rest of the system sees. The config crate itself does not render templates — the CLI layer renders `.guisu.toml.j2` and caches the result in the state DB. The cache key covers the template content and rendering context (system information, environment, and guisu paths), so a change to an environment variable, hostname, or source path invalidates the cached render.
 
 > [!NOTE]
-> **Config file is rendered with the same context as templates**
-> `system.*` fields (`system.hostname`, `system.os`, `system.arch`, …), env vars, and user variables are all available in `.guisu.toml.j2`. This means a config file can be both a config and a small template at the same time.
+> **Config file context**
+> `.guisu.toml.j2` sees `system.*` (`system.hostname`, `system.os`, `system.arch`, …), environment lookups, and `guisu.*` path fields (`guisu.srcDir`, `guisu.workingTree`, `guisu.dstDir`, `guisu.rootEntry`). User `[variables]` are not available because the config that defines them has not been loaded yet; regular `.j2` templates do receive them.
+
+Ignore patterns from the `[ignore]` table and `.guisu/ignores.toml` are merged for matching in commands such as `apply`, `diff`, `status`, `verify`, and `cat`, and for displaying rules with `guisu ignored rules`.
 
 
 

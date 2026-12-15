@@ -773,6 +773,34 @@ impl Config {
         Ok(recipients)
     }
 
+    /// Resolve the recipients to use for encrypting values or files.
+    ///
+    /// Configured `[age] recipient` / `[age] recipients` entries win. If none
+    /// are configured, every supplied identity contributes its public key as a
+    /// recipient. If neither is available, returns an actionable error rather
+    /// than letting callers encrypt to an empty recipient list.
+    ///
+    /// # Errors
+    ///
+    /// - Returns an error if configured recipients cannot be parsed
+    /// - Returns [`guisu_core::Error::NoRecipients`] when no configured
+    ///   recipients exist and `identities` is empty
+    pub fn age_encryption_recipients(
+        &self,
+        identities: &[guisu_crypto::Identity],
+    ) -> Result<Vec<guisu_crypto::Recipient>> {
+        let configured = self.age_recipients()?;
+        if !configured.is_empty() {
+            return Ok(configured);
+        }
+
+        if !identities.is_empty() {
+            return Ok(guisu_crypto::identities_to_recipients(identities));
+        }
+
+        Err(guisu_core::Error::NoRecipients)
+    }
+
     /// Identity file paths in effect.
     ///
     /// Uses the configured `[age] identity` / `[age] identities` paths when
@@ -1717,5 +1745,55 @@ identity = "./key.txt"
 
         assert_eq!(identities.len(), 1);
         assert_eq!(identities[0].to_string(), identity.to_string());
+    }
+
+    // ----- encryption recipient resolution ---------------------------------
+
+    #[test]
+    fn test_age_encryption_recipients_prefers_configured_recipients() {
+        let configured_identity = guisu_crypto::Identity::generate();
+        let configured_recipient = configured_identity.to_public();
+        let other_identity = guisu_crypto::Identity::generate();
+
+        let mut config = Config::default();
+        config.age.recipient = Some(configured_recipient.to_string());
+
+        let recipients = config
+            .age_encryption_recipients(std::slice::from_ref(&other_identity))
+            .expect("configured recipient should be used");
+
+        assert_eq!(recipients.len(), 1);
+        assert_eq!(recipients[0].to_string(), configured_recipient.to_string());
+        assert_ne!(
+            recipients[0].to_string(),
+            other_identity.to_public().to_string()
+        );
+    }
+
+    #[test]
+    fn test_age_encryption_recipients_falls_back_to_all_identities() {
+        let id1 = guisu_crypto::Identity::generate();
+        let id2 = guisu_crypto::Identity::generate();
+        let identities = vec![id1.clone(), id2.clone()];
+        let config = Config::default();
+
+        let recipients = config
+            .age_encryption_recipients(&identities)
+            .expect("identities should supply recipients");
+
+        assert_eq!(recipients.len(), 2);
+        assert_eq!(recipients[0].to_string(), id1.to_public().to_string());
+        assert_eq!(recipients[1].to_string(), id2.to_public().to_string());
+    }
+
+    #[test]
+    fn test_age_encryption_recipients_errors_when_nothing_configured() {
+        let config = Config::default();
+
+        let err = config
+            .age_encryption_recipients(&[])
+            .expect_err("missing recipients and identities should error");
+
+        assert!(matches!(err, guisu_core::Error::NoRecipients));
     }
 }

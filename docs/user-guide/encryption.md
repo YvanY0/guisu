@@ -4,7 +4,7 @@ Guisu uses [age](https://age-encryption.org/) for asymmetric encryption. Files m
 
 > [!WARNING]
 > **Do not commit your age key**
-> The age identity file is the only thing that can decrypt your secrets. Never commit it to the dotfiles repo. Keep it outside the source repository: the default location is `~/.config/guisu/key.txt`. A hardware token also works. If you lose the identity, the encrypted files are gone.
+> The age identity file is the only thing that can decrypt your secrets. Never commit it to the dotfiles repo. Keep it outside the source repository: the default location is `~/.config/guisu/key.txt`. Only native post-quantum age identities are supported; age plugin identities and hardware tokens are not. If you lose the identity, the encrypted files are gone.
 
 
 
@@ -45,11 +45,23 @@ The source file is `id_rsa.age` (ASCII-armored). On apply, it is decrypted to `~
 guisu edit ~/.ssh/id_rsa
 ```
 
-Guisu decrypts to a temp file (mode `0600`), opens your `$EDITOR`, then re-encrypts and replaces the source on save. The temp file is securely deleted when the editor exits. `guisu edit` also handles files containing inline `age:` values — all inline values are decrypted for editing and re-encrypted on save. Pass `--apply`/`-a` (or set `[edit] apply = true`) to run `apply` automatically after a successful save.
+Guisu decrypts to a temp file (mode `0600` inside an owner-only `0700` temporary directory under the system temp directory), opens your `$EDITOR`, then re-encrypts and replaces the source on save. The temp directory and file are removed when the editor exits. Source file permissions are preserved.
+
+The editor command comes from `[general] editor` / `editorArgs`, then `$VISUAL`, then `$EDITOR`, then `vi` (or `notepad` on Windows). Environment values are split into a command and arguments like a shell, so `EDITOR="code --wait"` works.
+
+`guisu edit` also handles files containing inline `age:` values. Each actual inline value is decrypted and wrapped in visible markers, for example:
+
+```text
+field = <<<GUISU_INLINE_SECRET_0>>>hunter2<<<END_GUISU_INLINE_SECRET_0>>>
+```
+
+Edit the text between the markers. On save every inline value is re-encrypted with the configured `[age]` recipients (or the identities' public keys when no recipients are configured). If markers are missing, duplicated, nested, reordered, malformed, or the count does not match, the edit aborts and the source file is left unchanged. Ordinary text such as `image:` or `message:` is not treated as an inline value.
+
+Pass `--apply`/`-a` (or set `[edit] apply = true`) to run `apply` automatically after a successful save; configured hooks run around that apply.
 
 > [!WARNING]
 > **Editor backups and swap files**
-> Your editor may leave backup files (`~/.ssh/id_rsa~`, `.swp`, etc.) on disk. Configure your editor to disable backups (`set nobackup nowritebackup noswapfile` in vim) or run `guisu edit` from a tmpfs-backed directory.
+> Your editor may leave backup files (`~/.ssh/id_rsa~`, `.swp`, etc.) on disk. Configure your editor to disable backups (`set nobackup nowritebackup noswapfile` in vim) or run `guisu edit` with `TMPDIR` pointing at a tmpfs-backed directory.
 
 
 
@@ -71,6 +83,10 @@ guisu age encrypt 'ghp_xxxxxxxxxxxx'
 is no `--inline` flag. With no value (or `--interactive`/`-i`), it reads from
 stdin. The output is safe to commit. Decryption happens at render time and the plaintext only ever exists in memory.
 
+Inline values are detected conservatively: a candidate must sit at a word boundary and look like real base64 ciphertext. Ordinary text containing `image:`, `message:`, or a short `age:short` is not treated as ciphertext.
+
+With `[age] failOnDecryptError = true` (the default), `apply` and `verify` fail if an actual inline value cannot be decrypted, including when no identity is configured or the configured identity is the wrong one. Plain text without inline values passes without an identity. With `failOnDecryptError = false`, a failed decryption logs a warning and leaves the `age:` value intact.
+
 ## Multiple recipients
 
 ```toml
@@ -83,6 +99,10 @@ identity = "~/.config/guisu/key.txt"
 ```
 
 Guisu encrypts to every recipient; any one identity can decrypt. Use this to give multiple machines access to the same secrets without sharing a private key.
+
+Configured `[age] recipient` / `[age] recipients` entries are the single recipient set used whenever guisu encrypts: `guisu add --encrypt`, `guisu edit` re-encryption, and `guisu age encrypt` (an explicit `--recipients` wins there). When no recipient is configured, `guisu edit` and `guisu age encrypt` fall back to the public keys of all configured identities, while `guisu add --encrypt` requires `[age] derive = true` to derive recipients from identities.
+
+Templates only decrypt pre-encrypted values with configured identities, so generate them with `guisu age encrypt` to use the same recipients.
 
 ## See also
 

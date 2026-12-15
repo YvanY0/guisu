@@ -2,9 +2,35 @@
 //!
 //! Provides beautiful terminal output and optional file logging using tracing.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::path::Path;
 use tracing_subscriber::{EnvFilter, Layer, fmt, layer::SubscriberExt, util::SubscriberInitExt};
+
+/// Open a log file for appending with owner-only permissions on Unix
+fn open_log_file(log_path: &Path) -> Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Creation mode; existing files are tightened below.
+        options.mode(0o600);
+    }
+
+    let file = options
+        .open(log_path)
+        .with_context(|| format!("Failed to open log file: {}", log_path.display()))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(log_path, std::fs::Permissions::from_mode(0o600)).with_context(
+            || format!("Failed to set log file permissions: {}", log_path.display()),
+        )?;
+    }
+
+    Ok(file)
+}
 
 /// Initialize the logging system
 ///
@@ -57,10 +83,7 @@ pub fn init(verbose: bool, log_file: Option<&Path>) -> Result<()> {
                 .with_ansi(true)
                 .with_filter(env_filter);
 
-            let file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(log_path)?;
+            let file = open_log_file(log_path)?;
 
             let file_layer = fmt::layer()
                 .with_writer(file)
@@ -104,10 +127,7 @@ pub fn init(verbose: bool, log_file: Option<&Path>) -> Result<()> {
                 .with_ansi(true)
                 .with_filter(env_filter);
 
-            let file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(log_path)?;
+            let file = open_log_file(log_path)?;
 
             let file_layer = fmt::layer()
                 .with_writer(file)
@@ -142,4 +162,33 @@ pub fn init(verbose: bool, log_file: Option<&Path>) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    #[cfg(unix)]
+    #[test]
+    fn test_open_log_file_sets_owner_only_permissions() {
+        use super::open_log_file;
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("guisu.log");
+
+        let mut file = open_log_file(&path).unwrap();
+        writeln!(file, "hello").unwrap();
+        drop(file);
+
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        // Existing files with wider permissions are tightened too.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        drop(open_log_file(&path).unwrap());
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
 }

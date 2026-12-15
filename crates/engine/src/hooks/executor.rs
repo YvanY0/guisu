@@ -262,25 +262,7 @@ where
             }
 
             HookMode::OnChange => {
-                let content = hook.get_content();
-                let content_to_hash = if let Some(script) = &hook.script {
-                    if script::is_template_script(script) {
-                        match self.template_renderer.render(&content) {
-                            Ok(rendered) => rendered,
-                            Err(e) => {
-                                tracing::warn!(
-                                    "Failed to render template for onchange detection: {}",
-                                    e
-                                );
-                                content
-                            }
-                        }
-                    } else {
-                        content
-                    }
-                } else {
-                    content
-                };
+                let content_to_hash = self.onchange_content(hook);
                 let current_hash = crate::hash::hash_content(content_to_hash.as_bytes());
 
                 if let Some(session_hash) =
@@ -550,12 +532,35 @@ where
         Ok(outcome)
     }
 
+    /// Render the content used for `mode=onchange` comparing.
+    ///
+    /// Command strings are rendered like script templates (matching
+    /// execution and `guisu hooks plan`); a render failure logs a warning and
+    /// falls back to the raw content so the hook still runs.
+    fn onchange_content(&self, hook: &Hook) -> String {
+        let content = hook.get_content();
+        let is_template = match (&hook.cmd, &hook.script) {
+            (Some(_), _) => true,
+            (None, Some(script)) => script::is_template_script(script),
+            (None, None) => false,
+        };
+        if !is_template {
+            return content;
+        }
+        match self.template_renderer.render(&content) {
+            Ok(rendered) => rendered,
+            Err(e) => {
+                tracing::warn!("Failed to render template for onchange detection: {}", e);
+                content
+            }
+        }
+    }
+
     /// Execute a single hook
     ///
-    /// Returns the script content used for execution (rendered for templates,
-    /// raw for plain scripts), or `None` for command hooks. The content is
-    /// persisted in the state DB so `guisu diff` can show a real old-vs-new
-    /// diff on the next run.
+    /// Returns the content used for execution (rendered for templates, raw
+    /// for plain commands and scripts). The content is persisted in the state
+    /// DB so `guisu diff` can show a real old-vs-new diff on the next run.
     fn execute_hook(&self, hook: &Hook) -> Result<Option<String>> {
         // If hook uses 'script' and is a template (.j2 extension), process it specially
         if let Some(script) = &hook.script
@@ -585,9 +590,16 @@ where
         // Execute based on hook type
         match (&hook.cmd, &hook.script) {
             (Some(cmd), None) => {
-                // Direct command execution (no shell)
-                self.execute_command(cmd, &working_dir, &env, hook.timeout)
-                    .map(|()| None)
+                // Direct command execution (no shell). Command strings are
+                // templates, matching script templates and hooks plan.
+                let rendered_cmd = self.template_renderer.render(cmd).map_err(|e| {
+                    wrap_hook_error(
+                        &format!("Hook '{}' command failed", hook.name),
+                        Error::hook_execution("Failed to render command template").with_source(e),
+                    )
+                })?;
+                self.execute_command(&rendered_cmd, &working_dir, &env, hook.timeout)
+                    .map(|()| Some(rendered_cmd))
                     .map_err(|e| {
                         wrap_hook_error(&format!("Hook '{}' command failed", hook.name), e)
                     })
@@ -1237,6 +1249,51 @@ mod tests {
 
         assert!(result.should_skip);
         assert!(result.reason.contains("already executed previously"));
+    }
+
+    #[test]
+    fn test_should_skip_hook_onchange_hashes_rendered_cmd_template() {
+        let temp = TempDir::new().unwrap();
+        let collections = HookCollections::default();
+        let mut hook = create_test_hook("templated-cmd", HookMode::OnChange);
+        hook.cmd = Some("echo {{name}}".to_owned());
+        let expected_hash = crate::hash::hash_content(b"echo world");
+
+        let renderer =
+            |input: &str| -> crate::Result<String> { Ok(input.replace("{{name}}", "world")) };
+        let runner = HookRunner::builder(&collections, temp.path())
+            .template_renderer(renderer)
+            .build();
+        let result = runner.should_skip_hook(&hook);
+        assert!(!result.should_skip);
+        assert_eq!(result.cached_hash, Some(expected_hash));
+
+        let mut persistent_hashes = HashMap::new();
+        persistent_hashes.insert("templated-cmd".to_owned(), expected_hash);
+        let renderer =
+            |input: &str| -> crate::Result<String> { Ok(input.replace("{{name}}", "world")) };
+        let runner = HookRunner::builder(&collections, temp.path())
+            .template_renderer(renderer)
+            .persistent_state(HashSet::new(), persistent_hashes)
+            .build();
+        let result = runner.should_skip_hook(&hook);
+        assert!(result.should_skip);
+        assert!(result.reason.contains("content unchanged"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_execute_hook_renders_cmd_template() {
+        let temp = TempDir::new().unwrap();
+        let collections = HookCollections::default();
+        let runner = HookRunner::builder(&collections, temp.path())
+            .template_renderer(|input: &str| Ok(input.replace("{{cmd}}", "true")))
+            .build();
+        let mut hook = create_test_hook("rendered-cmd", HookMode::Always);
+        hook.cmd = Some("{{cmd}}".to_owned());
+
+        let content = runner.execute_hook(&hook).expect("render and execute hook");
+        assert_eq!(content.as_deref(), Some("true"));
     }
 
     #[test]

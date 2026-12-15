@@ -7,7 +7,21 @@ use git2::{FetchOptions, RemoteCallbacks, Repository, SubmoduleUpdateOptions};
 use indicatif::{ProgressBar, ProgressStyle};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
+
+/// Classified init input: a local path or an exact clone URL
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum InitInput {
+    LocalPath(PathBuf),
+    CloneUrl(String),
+}
+
+/// Resolved init target: where to initialise and the URL to clone if any
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InitTarget {
+    path: PathBuf,
+    clone_url: Option<String>,
+}
 
 /// Run the init command
 ///
@@ -27,80 +41,170 @@ pub fn run(
     use_ssh: bool,
     recurse_submodules: bool,
 ) -> Result<Option<PathBuf>> {
-    let (target_path, is_clone) = determine_init_target(path_or_repo, custom_source)?;
-    debug!(path = %target_path.display(), is_clone, "Initializing guisu");
+    let target = determine_init_target(path_or_repo, custom_source, use_ssh)?;
+    debug!(
+        path = %target.path.display(),
+        is_clone = target.clone_url.is_some(),
+        "Initializing guisu"
+    );
 
-    if is_clone {
-        // SAFETY: when `is_clone` is true, `path_or_repo` is `Some` per
-        // `determine_init_target`. The `ok_or_else` makes that contract explicit
-        // instead of relying on `.expect()` at runtime.
-        let repo_url = path_or_repo
-            .ok_or_else(|| anyhow!("internal: is_clone=true but path_or_repo is None"))?;
-        clone_from_github(
-            repo_url,
-            &target_path,
-            depth,
-            branch,
-            use_ssh,
-            recurse_submodules,
-        )?;
-        return Ok(Some(target_path));
+    if let Some(repo_url) = target.clone_url {
+        clone_from_github(&repo_url, &target.path, depth, branch, recurse_submodules)?;
+        return Ok(Some(target.path));
     }
 
     // Initialize local directory
-    initialize_local_directory(&target_path)?;
-    Ok(Some(target_path))
+    initialize_local_directory(&target.path)?;
+    Ok(Some(target.path))
 }
 
-/// Determine the target path and whether we're cloning from GitHub
+fn default_clone_target(custom_source: Option<&Path>) -> Result<PathBuf> {
+    custom_source
+        .map(Path::to_path_buf)
+        .or_else(guisu_config::dirs::data_dir)
+        .ok_or_else(|| anyhow!("Could not determine data directory"))
+}
+
+/// Determine the target path and optional clone URL
 fn determine_init_target(
     path_or_repo: Option<&str>,
     custom_source: Option<&Path>,
-) -> Result<(PathBuf, bool)> {
-    match path_or_repo {
-        None => {
-            // Default: use custom source or XDG data directory
-            let target = custom_source
-                .map(std::path::Path::to_path_buf)
-                .or_else(guisu_config::dirs::data_dir)
-                .ok_or_else(|| anyhow!("Could not determine data directory"))?;
-            Ok((target, false))
-        }
-        Some(input) => {
-            // Check if it looks like a GitHub reference
-            if is_github_reference(input) {
-                // Use custom source or XDG data directory for cloned repos
-                let target = custom_source
-                    .map(std::path::Path::to_path_buf)
-                    .or_else(guisu_config::dirs::data_dir)
-                    .ok_or_else(|| anyhow!("Could not determine data directory"))?;
-                Ok((target, true))
-            } else {
-                // Explicit local path (overrides custom_source)
-                Ok((PathBuf::from(input), false))
-            }
-        }
+    use_ssh: bool,
+) -> Result<InitTarget> {
+    let Some(input) = path_or_repo else {
+        // Default: use custom source or XDG data directory
+        return Ok(InitTarget {
+            path: default_clone_target(custom_source)?,
+            clone_url: None,
+        });
+    };
+
+    match classify_init_input(input, use_ssh)? {
+        InitInput::LocalPath(path) => Ok(InitTarget {
+            path,
+            clone_url: None,
+        }),
+        InitInput::CloneUrl(url) => Ok(InitTarget {
+            path: default_clone_target(custom_source)?,
+            clone_url: Some(url),
+        }),
     }
 }
 
-/// Check if the input looks like a GitHub reference (username or owner/repo)
-fn is_github_reference(input: &str) -> bool {
-    // Don't treat paths as GitHub references
-    if input.starts_with('/') || input.starts_with('.') || input.contains('\\') {
-        return false;
+/// Classify user input as a local path, full clone URL, or GitHub shorthand
+fn classify_init_input(input: &str, use_ssh: bool) -> Result<InitInput> {
+    classify_init_input_with_exists(input, use_ssh, Path::exists)
+}
+
+fn classify_init_input_with_exists(
+    input: &str,
+    use_ssh: bool,
+    path_exists: impl Fn(&Path) -> bool,
+) -> Result<InitInput> {
+    // Local paths win over GitHub shorthand, including existing local
+    // directories named like a username or owner/repo.
+    if input.starts_with('/')
+        || input.starts_with('.')
+        || input.starts_with('~')
+        || input.contains('\\')
+        || path_exists(Path::new(input))
+    {
+        return Ok(InitInput::LocalPath(PathBuf::from(input)));
     }
 
-    // Check if it looks like username or owner/repo
-    // Simple heuristic: contains only alphanumeric, dash, underscore, and at most one slash
-    let slash_count = input.matches('/').count();
-    if slash_count > 1 {
-        return false;
+    // Full clone URLs are used verbatim; --ssh only affects guessed shorthand URLs.
+    if input.contains("://") || input.starts_with("git@") {
+        return Ok(InitInput::CloneUrl(input.to_owned()));
     }
 
-    // Check if all characters are valid GitHub username/repo characters
-    input
+    build_github_clone_url(input, use_ssh).map(InitInput::CloneUrl)
+}
+
+/// Build a GitHub clone URL from `owner/repo` or a bare username
+fn build_github_clone_url(reference: &str, use_ssh: bool) -> Result<String> {
+    let mut segments = reference.split('/');
+    let (owner, repo) = match (segments.next(), segments.next(), segments.next()) {
+        (Some(username), None, None) => {
+            validate_github_component(username, "username", reference)?;
+            (username, "dotfiles".to_owned())
+        }
+        (Some(owner), Some(raw_repo), None) => {
+            validate_github_component(owner, "owner", reference)?;
+            let repo = raw_repo.strip_suffix(".git").unwrap_or(raw_repo);
+            validate_github_component(repo, "repository", reference)?;
+            (owner, repo.to_owned())
+        }
+        _ => return Err(invalid_github_reference(reference)),
+    };
+
+    if use_ssh {
+        Ok(format!("git@github.com:{owner}/{repo}.git"))
+    } else {
+        Ok(format!("https://github.com/{owner}/{repo}.git"))
+    }
+}
+
+fn validate_github_component(component: &str, kind: &str, reference: &str) -> Result<()> {
+    if component.is_empty() || component == "." || component.contains("..") {
+        return Err(anyhow!(
+            "Invalid GitHub {kind} in reference '{reference}': components must not be empty or contain '..'"
+        ));
+    }
+
+    if !component
         .chars()
-        .all(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == '/')
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        return Err(anyhow!(
+            "Invalid GitHub {kind} in reference '{reference}': allowed characters are letters, digits, '.', '_' and '-'"
+        ));
+    }
+
+    Ok(())
+}
+
+fn invalid_github_reference(reference: &str) -> anyhow::Error {
+    anyhow!(
+        "Invalid GitHub repository reference '{reference}'. Use a full clone URL, 'owner/repo', or a GitHub username."
+    )
+}
+
+/// Skip cloning when the target is already an initialized repository
+fn check_existing_clone_target(target_path: &Path, repo_url: &str) -> Result<bool> {
+    if !target_path.exists() {
+        return Ok(false);
+    }
+
+    if let Ok(existing_repo) = Repository::open(target_path) {
+        if let Ok(remote) = existing_repo.find_remote("origin")
+            && let Ok(existing_url) = remote.url()
+        {
+            if existing_url != repo_url {
+                return Err(anyhow!(
+                    "Source directory {} is already a git repository with a different remote.\n\
+                     Existing remote: {existing_url}\n\
+                     Requested remote: {repo_url}\n\
+                     Update the remote or use a different --source path.",
+                    target_path.display()
+                ));
+            }
+            info!("Source directory is already initialized");
+            return Ok(true);
+        }
+
+        info!("Source directory is already initialized");
+        return Ok(true);
+    }
+
+    // Not a git repository, check if empty
+    if target_path.read_dir()?.next().is_some() {
+        return Err(anyhow!(
+            "Target directory is not empty and not a git repository: {}",
+            target_path.display()
+        ));
+    }
+
+    Ok(false)
 }
 
 /// Clone a repository from GitHub
@@ -110,60 +214,14 @@ fn is_github_reference(input: &str) -> bool {
     reason = "an in-memory git config only fails to allocate"
 )]
 fn clone_from_github(
-    repo_ref: &str,
+    repo_url: &str,
     target_path: &Path,
     depth: Option<usize>,
     branch: Option<&str>,
-    use_ssh: bool,
     recurse_submodules: bool,
 ) -> Result<()> {
-    // Build the full repository URL
-    let repo_url = if use_ssh {
-        // Use SSH URL format
-        if repo_ref.contains('/') {
-            format!("git@github.com:{repo_ref}.git")
-        } else {
-            format!("git@github.com:{repo_ref}/dotfiles.git")
-        }
-    } else {
-        // Use HTTPS URL format (default)
-        if repo_ref.contains('/') {
-            format!("https://github.com/{repo_ref}.git")
-        } else {
-            format!("https://github.com/{repo_ref}/dotfiles.git")
-        }
-    };
-
-    // Check if directory is already a git repository
-    if target_path.exists() {
-        if let Ok(existing_repo) = Repository::open(target_path) {
-            // Directory is already a git repository, skip cloning
-            if let Ok(remote) = existing_repo.find_remote("origin")
-                && let Ok(existing_url) = remote.url()
-            {
-                // Check if user is trying to init a different repository
-                if existing_url != repo_url {
-                    warn!(
-                        "Source directory is using a different repository: {}",
-                        existing_url
-                    );
-                    return Ok(());
-                }
-                info!("Source directory is already initialized");
-                return Ok(());
-            }
-
-            info!("Source directory is already initialized");
-            return Ok(());
-        }
-
-        // Not a git repository, check if empty
-        if target_path.read_dir()?.next().is_some() {
-            return Err(anyhow!(
-                "Target directory is not empty and not a git repository: {}",
-                target_path.display()
-            ));
-        }
+    if check_existing_clone_target(target_path, repo_url)? {
+        return Ok(());
     }
 
     info!("Cloning repository from {}", repo_url);
@@ -228,7 +286,7 @@ fn clone_from_github(
     }
 
     let repo = builder
-        .clone(&repo_url, target_path)
+        .clone(repo_url, target_path)
         .with_context(|| {
             progress_bar.finish_and_clear();
             format!(
@@ -342,4 +400,197 @@ fn initialize_local_directory(path: &Path) -> Result<()> {
     info!("Source directory initialized successfully");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+    use pretty_assertions::assert_eq;
+    use tempfile::TempDir;
+
+    #[test]
+    fn test_full_https_url_kept_verbatim() {
+        let input = "https://github.com/user/dotfiles.git";
+
+        for use_ssh in [false, true] {
+            assert_eq!(
+                classify_init_input(input, use_ssh).unwrap(),
+                InitInput::CloneUrl(input.to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn test_full_ssh_url_kept_verbatim() {
+        let input = "ssh://git@github.com/user/dotfiles.git";
+        assert_eq!(
+            classify_init_input(input, false).unwrap(),
+            InitInput::CloneUrl(input.to_owned())
+        );
+    }
+
+    #[test]
+    fn test_git_at_url_kept_verbatim() {
+        let input = "git@github.com:user/dotfiles.git";
+        assert_eq!(
+            classify_init_input(input, false).unwrap(),
+            InitInput::CloneUrl(input.to_owned())
+        );
+    }
+
+    #[test]
+    fn test_owner_repo_shorthand() {
+        assert_eq!(
+            classify_init_input("owner/repo", false).unwrap(),
+            InitInput::CloneUrl("https://github.com/owner/repo.git".to_owned())
+        );
+        assert_eq!(
+            classify_init_input("owner/repo.git", false).unwrap(),
+            InitInput::CloneUrl("https://github.com/owner/repo.git".to_owned())
+        );
+    }
+
+    #[test]
+    fn test_owner_repo_shorthand_with_ssh() {
+        assert_eq!(
+            classify_init_input("owner/repo", true).unwrap(),
+            InitInput::CloneUrl("git@github.com:owner/repo.git".to_owned())
+        );
+        assert_eq!(
+            classify_init_input("owner/repo.git", true).unwrap(),
+            InitInput::CloneUrl("git@github.com:owner/repo.git".to_owned())
+        );
+    }
+
+    #[test]
+    fn test_bare_username_shorthand() {
+        assert_eq!(
+            classify_init_input("someuser", false).unwrap(),
+            InitInput::CloneUrl("https://github.com/someuser/dotfiles.git".to_owned())
+        );
+        assert_eq!(
+            classify_init_input("someuser", true).unwrap(),
+            InitInput::CloneUrl("git@github.com:someuser/dotfiles.git".to_owned())
+        );
+    }
+
+    #[test]
+    fn test_local_path_prefixes() {
+        for input in ["./x", ".", "..", "/x", "~/x", "foo\\bar"] {
+            assert_eq!(
+                classify_init_input(input, false).unwrap(),
+                InitInput::LocalPath(PathBuf::from(input)),
+                "input {input} should be treated as a local path"
+            );
+        }
+    }
+
+    #[test]
+    fn test_existing_path_named_like_username_is_local() {
+        let input = "someuser";
+        let classified = classify_init_input_with_exists(input, false, |_| true).unwrap();
+        assert_eq!(classified, InitInput::LocalPath(PathBuf::from(input)));
+
+        let classified = classify_init_input_with_exists(input, false, |_| false).unwrap();
+        assert_eq!(
+            classified,
+            InitInput::CloneUrl("https://github.com/someuser/dotfiles.git".to_owned())
+        );
+    }
+
+    #[test]
+    fn test_invalid_shorthand_errors() {
+        for input in [
+            "",
+            "owner//repo",
+            "owner/repo/extra",
+            "owner/.git",
+            "owner/..",
+            "bad!name",
+        ] {
+            let result = classify_init_input_with_exists(input, false, |_| false);
+            assert!(result.is_err(), "input {input:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn test_determine_init_target_semantics() {
+        let temp = TempDir::new().unwrap();
+        let custom = temp.path().join("custom-source");
+
+        let clone = determine_init_target(Some("owner/repo"), Some(&custom), false).unwrap();
+        assert_eq!(clone.path, custom);
+        assert_eq!(
+            clone.clone_url,
+            Some("https://github.com/owner/repo.git".to_owned())
+        );
+
+        let local = determine_init_target(Some("./local"), Some(&custom), false).unwrap();
+        assert_eq!(local.path, PathBuf::from("./local"));
+        assert_eq!(local.clone_url, None);
+
+        let default = determine_init_target(None, Some(&custom), false).unwrap();
+        assert_eq!(default.path, custom);
+        assert_eq!(default.clone_url, None);
+    }
+
+    #[test]
+    fn test_existing_repo_same_remote_is_already_initialized() {
+        let temp = TempDir::new().unwrap();
+        let target = temp.path().join("repo");
+        let url = "https://github.com/owner/repo.git";
+        Repository::init(&target)
+            .unwrap()
+            .remote("origin", url)
+            .unwrap();
+
+        assert!(check_existing_clone_target(&target, url).unwrap());
+    }
+
+    #[test]
+    fn test_existing_repo_different_remote_errors() {
+        let temp = TempDir::new().unwrap();
+        let target = temp.path().join("repo");
+        let existing = "https://github.com/owner/repo.git";
+        let requested = "https://github.com/other/repo.git";
+        Repository::init(&target)
+            .unwrap()
+            .remote("origin", existing)
+            .unwrap();
+
+        let error = check_existing_clone_target(&target, requested)
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.contains(existing),
+            "error should name existing: {error}"
+        );
+        assert!(
+            error.contains(requested),
+            "error should name requested: {error}"
+        );
+        assert!(
+            error.contains("different remote"),
+            "error should explain: {error}"
+        );
+    }
+
+    #[test]
+    fn test_clone_target_states() {
+        let temp = TempDir::new().unwrap();
+
+        let missing = temp.path().join("missing");
+        assert!(!check_existing_clone_target(&missing, "https://github.com/a/b.git").unwrap());
+
+        let empty = temp.path().join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        assert!(!check_existing_clone_target(&empty, "https://github.com/a/b.git").unwrap());
+
+        let non_empty = temp.path().join("non-empty");
+        fs::create_dir_all(&non_empty).unwrap();
+        fs::write(non_empty.join("file.txt"), "content").unwrap();
+        assert!(check_existing_clone_target(&non_empty, "https://github.com/a/b.git").is_err());
+    }
 }

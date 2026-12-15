@@ -44,6 +44,7 @@ rustix.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+shell-words.workspace = true
 similar.workspace = true
 subtle.workspace = true
 tempfile.workspace = true

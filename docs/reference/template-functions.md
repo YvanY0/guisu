@@ -4,7 +4,7 @@ The full list of functions and filters registered with the minijinja environment
 
 > [!NOTE]
 > **Functions vs filters**
-> A function is called with parentheses: `fn(arg)`. A filter is applied with the pipe operator: `value | filter`. The same underlying operation may exist as both — see the encryption row below.
+> A function is called with parentheses: `fn(arg)`. A filter is applied with the pipe operator: `value | filter`. The same underlying operation may exist as both — see the Encryption section below.
 
 > [!NOTE]
 > **System info lives on `system.*`**
@@ -53,16 +53,17 @@ process (one `apply` is one process, so effectively per-`apply`).
 
 ## Encryption
 
-These are **filters** (not functions) — they go on the right side of a `|`.
+The `decrypt` filter is the only encryption-related filter. It goes on the right side of a `|`.
 
 | Filter | Returns | Notes |
 | --- | --- | --- |
 | `value \| decrypt` | string | Decrypt an inline `age:base64,...` string. |
-| `value \| encrypt` | string | Encrypt a string for the configured recipients. |
 
 ```jinja
 export TOKEN="{{ 'age:base64,YWdl...' | decrypt }}"
 ```
+
+There is no `encrypt` filter. Age encryption uses a random nonce, so a template that encrypted a value would produce different output on every render and break idempotent applies. Generate the value once with `guisu age encrypt "my secret"` and embed the resulting `age:...` string with `decrypt`.
 
 ## Strings
 

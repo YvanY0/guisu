@@ -6,13 +6,24 @@
 
 ```bash
 guisu init username                       # shorthand for github.com/username/dotfiles
+guisu init owner/repo                     # shorthand for github.com/owner/repo
 guisu init https://github.com/username/dotfiles.git
-guisu init --ssh username                 # use SSH instead of HTTPS
+guisu init git@github.com:username/dotfiles.git
+guisu init --ssh username                 # use SSH for shorthand URLs
 guisu init --depth 1 username             # shallow clone (faster, no history)
-guisu init --apply username              # clone and apply in one step
+guisu init --apply username               # clone and apply in one step
 ```
 
-`guisu init` clones into the source directory (default `~/.local/share/guisu`). It does **not** apply automatically — pass `--apply` to materialise the files in the same step, or run `guisu apply` afterward. Use `guisu apply --interactive` to review each change before it lands in your home directory.
+`guisu init` accepts:
+
+- A full clone URL, used verbatim: `https://...`, `ssh://...`, or `git@...`. `--ssh` does not rewrite a full URL.
+- `owner/repo` or `owner/repo.git`, expanded to `github.com/owner/repo`.
+- A bare GitHub username, expanded to `github.com/USER/dotfiles`.
+- A local path. Values starting with `/`, `.`, or `~`, containing `\`, or naming an existing path are treated as local, and an existing path wins over shorthand.
+
+Invalid shorthand references (empty components, extra slashes, or disallowed characters) error. When cloning into an existing repository, a matching `origin` is treated as already initialised and a different remote is an error. A non-empty directory that is not a git repository is also an error.
+
+`guisu init` clones into the source directory (default `~/.local/share/guisu`). It does **not** apply automatically — pass `--apply` to materialise the files in the same step, or run `guisu apply` afterward. `--apply` runs configured hooks around the apply. Use `guisu apply --interactive` to review each change before it lands in your home directory.
 
 By default the source dir is resolved as `--source` → `GUISU_SOURCE_DIR` → `[general] srcDir` in `.guisu.toml` → `~/.local/share/guisu` (the XDG data dir). Choose your path before running `init`:
 

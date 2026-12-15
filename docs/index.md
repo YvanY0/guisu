@@ -1,6 +1,6 @@
 # Guisu
 
-A Rust-based dotfile manager. Keep your configuration files under version control and apply them across multiple machines, with templates, encryption, secret managers, hooks, and a three-way merge that detects when files have been edited locally.
+A Rust-based dotfile manager. Keep your configuration files under version control and apply them across multiple machines, with templates, encryption, secret managers, hooks, and three-way comparison that detects when files have been edited locally.
 
 !!! note "Early development"
 

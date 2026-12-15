@@ -10,7 +10,8 @@
 //! - `strings`: String manipulation (trim, regex, split, join, quote)
 //! - `data`: Data format conversion (JSON, TOML)
 //! - `vault`: Password manager integration (Bitwarden)
-//! - `crypto`: Cryptographic operations (encrypt, decrypt, hash)
+//! - `crypto`: Decryption and hashing helpers (templates supply pre-encrypted
+//!   `age:` values, for example from `guisu age encrypt`)
 //! - `files`: File operations (include, `include_template`)
 
 // Submodules
@@ -36,7 +37,7 @@ pub use data::{from_json, from_toml, to_json, to_toml};
 pub use vault::{bitwarden, bitwarden_attachment, bitwarden_fields, bitwarden_secrets};
 
 // Crypto functions
-pub use crypto::{blake3sum, decrypt, encrypt};
+pub use crypto::{blake3sum, decrypt};
 
 // File functions
 pub use files::{include, include_template};

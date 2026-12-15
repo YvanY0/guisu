@@ -8,16 +8,18 @@
 
 use anyhow::{Context, Result};
 use clap::Args;
-use guisu_core::path::AbsPath;
+use guisu_core::path::{AbsPath, RelPath};
 use guisu_engine::entry::TargetEntry;
 use guisu_engine::state::{Metadata, TargetState};
 use guisu_engine::verify::{MatchResult, matches_dest};
 use guisu_template::TemplateContext;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use crate::command::Command;
 use crate::common::RuntimeContext;
+use crate::utils::filter::path_matches_any_filter;
+use crate::utils::path::resolve_remove_path;
 
 /// Entry types accepted by '--include' / '--exclude'.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -96,15 +98,15 @@ impl Command for VerifyCommand {
         let fail_on_decrypt_error = context.config.age.fail_on_decrypt_error;
 
         // Resolve user-supplied positional paths (chezmoi convention:
-        // `~/.bashrc` or `.bashrc`) to source-relative dotfiles paths once,
-        // so they can be compared against each `entry.path()`.
+        // `~/.bashrc` or `.bashrc`) to dest-relative paths once, so they can
+        // be compared against each `entry.path()`.
         let wanted_paths = self.resolve_wanted_paths(context)?;
 
         let mut drifted = false;
 
         // Iteration 1: target state entries (files / dirs / symlinks).
         for entry in target_state.entries() {
-            if !path_matches(&wanted_paths, entry, &context.config.general.root_entry) {
+            if !path_matches(&wanted_paths, entry) {
                 continue;
             }
             if !filter_passes(&self.exclude, &self.include, entry) {
@@ -112,6 +114,13 @@ impl Command for VerifyCommand {
             }
 
             let dest_path = dest_path_for_entry(dest_root, entry);
+
+            // A create-once path is only drift while missing; once present,
+            // the destination is authoritative (matching apply/status/diff).
+            if is_create_once_present(&metadata, entry, &dest_path) {
+                continue;
+            }
+
             let verdict = matches_dest(entry, &dest_path, &identities, fail_on_decrypt_error)?;
 
             if verdict != MatchResult::Match {
@@ -125,13 +134,13 @@ impl Command for VerifyCommand {
         // `Metadata::remove` that still exists on disk is drift.
         if filter_touches_remove(&self.exclude, &self.include) {
             for declared in metadata.remove.iter() {
-                if !matches_wanted_remove_path(&wanted_paths, declared) {
+                if !matches_wanted_remove_path(&wanted_paths, dest_root, declared) {
                     continue;
                 }
                 if !remove_filter_passes(&self.exclude, &self.include) {
                     continue;
                 }
-                if remove_path_exists(dest_root, declared) {
+                if remove_path_exists(dest_root, declared)? {
                     drifted = true;
                 }
             }
@@ -156,15 +165,14 @@ impl VerifyCommand {
     /// the chezmoi convention.
     ///
     /// Accepted forms:
-    /// - `~/.bashrc` → expand `~` to home, strip `dest_root`
+    /// - `~/.bashrc` → home marker stripped and resolved under `dest_root`
     /// - `.bashrc` / `foo/bar` → treat as dest-relative, used as-is
+    /// - `/dest/root/.bashrc` → absolute path under `dest_root`
     ///
-    /// Paths that escape `dest_root` after `~` expansion are rejected
-    /// outright (they could be typos for unrelated absolute paths); we
-    /// prefer a hard error over silently skipping them.
-    fn resolve_wanted_paths(&self, context: &RuntimeContext) -> Result<Vec<std::path::PathBuf>> {
-        use anyhow::Context;
-
+    /// Paths that escape `dest_root` are rejected outright (they could be
+    /// typos for unrelated absolute paths); we prefer a hard error over
+    /// silently skipping them.
+    fn resolve_wanted_paths(&self, context: &RuntimeContext) -> Result<Vec<RelPath>> {
         if self.paths.is_empty() {
             return Ok(Vec::new());
         }
@@ -173,10 +181,42 @@ impl VerifyCommand {
 
         let mut resolved = Vec::with_capacity(self.paths.len());
         for raw in &self.paths {
-            let expanded = crate::expand_tilde(raw.as_path());
-            let rel = strip_dest_root(&expanded, dest_root)
-                .with_context(|| format!("Invalid verify path: {}", raw.display()))?;
-            resolved.push(rel);
+            let rel = if let Some(home_relative) = strip_home_marker(raw.as_path()) {
+                home_relative
+            } else {
+                let expanded = crate::expand_tilde(raw.as_path());
+                strip_dest_root(&expanded, dest_root)
+                    .with_context(|| format!("Invalid verify path: {}", raw.display()))?
+            };
+
+            let mut normalized = PathBuf::new();
+            for component in rel.components() {
+                match component {
+                    Component::Normal(part) => normalized.push(part),
+                    Component::CurDir => {}
+                    Component::ParentDir => {
+                        anyhow::bail!(
+                            "Invalid verify path '{}': '..' is not allowed",
+                            raw.display()
+                        );
+                    }
+                    Component::RootDir | Component::Prefix(_) => {
+                        anyhow::bail!(
+                            "Invalid verify path '{}': path escapes the destination root",
+                            raw.display()
+                        );
+                    }
+                }
+            }
+
+            if normalized.as_os_str().is_empty() {
+                // A bare `~` or `.` selects everything.
+                return Ok(Vec::new());
+            }
+
+            resolved.push(RelPath::new(normalized).with_context(|| {
+                format!("Invalid verify path (not relative): {}", raw.display())
+            })?);
         }
         Ok(resolved)
     }
@@ -188,24 +228,45 @@ fn dest_path_for_entry(dest_root: &AbsPath, entry: &TargetEntry) -> AbsPath {
     dest_root.join(entry.path())
 }
 
+/// Strip a leading home marker (`~` or `~/`, and `~\` on Windows).
+fn strip_home_marker(path: &Path) -> Option<PathBuf> {
+    let raw = path.to_str()?;
+    if raw == "~" {
+        return Some(PathBuf::new());
+    }
+    if let Some(rest) = raw.strip_prefix("~/") {
+        return Some(PathBuf::from(rest));
+    }
+    #[cfg(windows)]
+    if let Some(rest) = raw.strip_prefix("~\\") {
+        return Some(PathBuf::from(rest));
+    }
+    None
+}
+
 /// True when `entry` is selected by `wanted_paths` (empty = all entries).
 ///
-/// `entry.path()` is source-relative under the dotfiles root, so we add
-/// `root_entry` before comparing against `wanted_paths` (which are
-/// dest-relative).
+/// Both `entry.path()` and `wanted_paths` are dest-relative, and a path
+/// filter matches its descendants at component boundaries (so a directory
+/// argument selects everything beneath it).
 #[must_use]
-fn path_matches(
-    wanted_paths: &[std::path::PathBuf],
-    entry: &TargetEntry,
-    root_entry: &std::path::Path,
-) -> bool {
+fn path_matches(wanted_paths: &[RelPath], entry: &TargetEntry) -> bool {
     if wanted_paths.is_empty() {
         return true;
     }
-    let entry_dest_relative = root_entry.join(entry.path().as_path());
-    wanted_paths
-        .iter()
-        .any(|p| p.as_path() == entry_dest_relative.as_path())
+    path_matches_any_filter(entry.path(), wanted_paths)
+}
+
+/// True when a create-once entry already exists at its destination.
+///
+/// A create-once file is only created while missing; once present, local
+/// modifications are intentional and not reported as drift.
+#[must_use]
+fn is_create_once_present(metadata: &Metadata, entry: &TargetEntry, dest_path: &AbsPath) -> bool {
+    let Some(path_str) = entry.path().as_path().to_str() else {
+        return false;
+    };
+    metadata.is_create_once(path_str) && dest_path.as_path().exists()
 }
 
 /// True when the entry passes the `--include` / `--exclude` filter.
@@ -232,16 +293,27 @@ fn filter_touches_remove(exclude: &[EntryTypeArg], include: &[EntryTypeArg]) -> 
 /// True when this declared remove path should be checked (given the user's
 /// positional path filter). Declared paths live in dest-relative form
 /// (e.g. `~/.cache/foo` or `.cache/foo`); `wanted_paths` are also
-/// dest-relative (from `resolve_wanted_paths`).
+/// dest-relative (from `resolve_wanted_paths`). A directory argument also
+/// selects declared remove paths beneath it.
 #[must_use]
-fn matches_wanted_remove_path(wanted_paths: &[std::path::PathBuf], declared: &str) -> bool {
+fn matches_wanted_remove_path(
+    wanted_paths: &[RelPath],
+    dest_root: &AbsPath,
+    declared: &str,
+) -> bool {
     if wanted_paths.is_empty() {
         return true;
     }
-    let normalized = declared.strip_prefix("~/").unwrap_or(declared);
-    wanted_paths
-        .iter()
-        .any(|p| p.as_path() == std::path::Path::new(normalized))
+    let Ok(abs_path) = resolve_remove_path(dest_root, declared) else {
+        return false;
+    };
+    let Ok(relative) = abs_path.as_path().strip_prefix(dest_root.as_path()) else {
+        return false;
+    };
+    let Ok(declared_rel) = RelPath::new(relative.to_path_buf()) else {
+        return false;
+    };
+    path_matches_any_filter(&declared_rel, wanted_paths)
 }
 
 /// True when the declared remove path passes the include/exclude filter.
@@ -259,11 +331,28 @@ fn remove_filter_passes(exclude: &[EntryTypeArg], include: &[EntryTypeArg]) -> b
 
 /// Does the dest path named by `declared` (e.g. `~/.cache/foo` or
 /// `.cache/foo`) exist on disk?
-#[must_use]
-fn remove_path_exists(dest_root: &AbsPath, declared: &str) -> bool {
-    let expanded = crate::expand_tilde(std::path::Path::new(declared));
-    let dest_path = dest_root.as_path().join(&expanded);
-    dest_path.exists()
+///
+/// Uses the shared remove-path resolver and `symlink_metadata`: a dangling
+/// symlink still exists on disk (and is drift until unlinked).
+///
+/// # Errors
+///
+/// Returns an error when `declared` is invalid (absolute or traversally
+/// escaping the destination root) or when metadata lookup fails for reasons
+/// other than "not found".
+fn remove_path_exists(dest_root: &AbsPath, declared: &str) -> Result<bool> {
+    let abs_path = resolve_remove_path(dest_root, declared)
+        .with_context(|| format!("Invalid remove path '{declared}'"))?;
+    match std::fs::symlink_metadata(abs_path.as_path()) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e).with_context(|| {
+            format!(
+                "Failed to inspect remove path: {}",
+                abs_path.as_path().display()
+            )
+        }),
+    }
 }
 
 /// Strip `dest_root` from an absolute path; pass relative paths through
@@ -305,8 +394,12 @@ fn build_verify_target_state(context: &RuntimeContext) -> Result<TargetState> {
 
     let processor = crate::cmd::apply::setup_content_processor(source_dir, &identities_arc, config);
 
-    let source_state =
-        crate::cmd::apply::read_source_state(context.dotfiles_dir().to_owned(), source_dir, false)?;
+    let source_state = crate::cmd::apply::read_source_state(
+        context.dotfiles_dir().to_owned(),
+        source_dir,
+        false,
+        config,
+    )?;
 
     let all_variables = crate::cmd::apply::load_all_variables(source_dir, config)?;
 
@@ -450,17 +543,105 @@ mod tests {
 
     /// `matches_wanted_remove_path` strips a leading `~/` so a user who
     /// asks for `~/.cache/foo` (resolved by `resolve_wanted_paths` to
-    /// `.cache/foo`) matches the declared `~/.cache/foo`.
+    /// `.cache/foo`) matches the declared `~/.cache/foo`. A directory
+    /// argument also matches declared remove paths beneath it.
     #[test]
-    fn matches_wanted_remove_path_strips_tilde() {
-        let wanted = vec![PathBuf::from(".cache/foo")];
-        assert!(matches_wanted_remove_path(&wanted, "~/.cache/foo"));
+    fn matches_wanted_remove_path_strips_tilde_and_matches_descendants() {
+        let root = AbsPath::new("/home/user".into()).expect("abs");
+        let wanted = vec![rel(".cache/foo")];
+        assert!(matches_wanted_remove_path(&wanted, &root, "~/.cache/foo"));
+        assert!(matches_wanted_remove_path(&wanted, &root, ".cache/foo"));
+        assert!(!matches_wanted_remove_path(&wanted, &root, ".cache/bar"));
 
-        // Bare (non-tilde) form also matches when identical.
-        assert!(matches_wanted_remove_path(&wanted, ".cache/foo"));
+        let dir_wanted = vec![rel(".cache")];
+        assert!(matches_wanted_remove_path(
+            &dir_wanted,
+            &root,
+            "~/.cache/foo"
+        ));
+        assert!(matches_wanted_remove_path(&dir_wanted, &root, "~/.cache"));
+        assert!(!matches_wanted_remove_path(
+            &dir_wanted,
+            &root,
+            "~/.cache-other/foo"
+        ));
+    }
 
-        // Different paths don't match.
-        let wanted = vec![PathBuf::from(".cache/foo")];
-        assert!(!matches_wanted_remove_path(&wanted, ".cache/bar"));
+    fn rel(name: &str) -> RelPath {
+        RelPath::new(PathBuf::from(name)).expect("relative path")
+    }
+
+    /// `path_matches` compares dest-relative paths directly (no `root_entry`
+    /// prefix) and matches descendants of directory arguments.
+    #[test]
+    fn path_matches_uses_dest_relative_paths_and_descendants() {
+        let file = TargetEntry::File {
+            path: rel(".config/zsh/init.zsh"),
+            content: Vec::new(),
+            content_hash: [0u8; 32],
+            mode: None,
+        };
+
+        assert!(path_matches(&[], &file));
+        assert!(path_matches(&[rel(".config/zsh/init.zsh")], &file));
+        assert!(path_matches(&[rel(".config/zsh")], &file));
+        assert!(!path_matches(&[rel(".config/zshrc")], &file));
+        assert!(!path_matches(&[rel("home/.config/zsh")], &file));
+    }
+
+    /// `remove_path_exists` resolves `~` against the custom destination root,
+    /// counts dangling symlinks as present, and rejects traversal.
+    #[test]
+    fn remove_path_exists_tilde_custom_root_and_traversal() {
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        let root = AbsPath::new(std::fs::canonicalize(temp.path()).expect("canonicalize temp dir"))
+            .expect("abs");
+
+        let victim = root.as_path().join(".cache/foo");
+        std::fs::create_dir_all(victim.parent().expect("parent")).expect("create parent");
+        std::fs::write(&victim, b"x").expect("write victim");
+
+        assert!(remove_path_exists(&root, "~/.cache/foo").expect("exists"));
+        assert!(!remove_path_exists(&root, "~/.cache/missing").expect("missing"));
+
+        let err = remove_path_exists(&root, "../escape").expect_err("traversal rejected");
+        assert!(err.to_string().contains("Invalid remove path"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_path_exists_counts_dangling_symlink_as_present() {
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        let root = AbsPath::new(std::fs::canonicalize(temp.path()).expect("canonicalize temp dir"))
+            .expect("abs");
+        let link = root.as_path().join("dangling");
+        std::os::unix::fs::symlink(root.as_path().join("missing"), &link)
+            .expect("create dangling symlink");
+
+        assert!(remove_path_exists(&root, "dangling").expect("exists"));
+    }
+
+    /// Create-once entries only count as drift while their destination is
+    /// missing.
+    #[test]
+    fn create_once_present_is_skipped_only_when_destination_exists() {
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        let root = AbsPath::new(std::fs::canonicalize(temp.path()).expect("canonicalize temp dir"))
+            .expect("abs");
+        let rel_path = rel("once.txt");
+        let dest_path = root.join(&rel_path);
+        let entry = TargetEntry::File {
+            path: rel_path,
+            content: b"x".to_vec(),
+            content_hash: [0u8; 32],
+            mode: None,
+        };
+        let mut metadata = Metadata::default();
+        metadata.add_create_once("once.txt".to_owned());
+
+        assert!(!is_create_once_present(&metadata, &entry, &dest_path));
+
+        std::fs::write(dest_path.as_path(), b"modified").expect("write dest");
+        assert!(is_create_once_present(&metadata, &entry, &dest_path));
     }
 }

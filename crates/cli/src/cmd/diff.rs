@@ -35,6 +35,7 @@ use guisu_config::{Config, Env};
 // File permission constants
 const PERM_MASK: u32 = 0o7777;
 const S_IFREG: u32 = 0o100_000;
+const S_IFDIR: u32 = 0o040_000;
 const DEFAULT_FILE_MODE: u32 = 0o100_644;
 #[cfg(test)]
 const DEFAULT_EXEC_MODE: u32 = 0o100_755;
@@ -151,11 +152,6 @@ fn generate_diff_outputs(
     entries
         .into_par_iter()
         .filter_map(|entry| {
-            // Skip directories, symlinks, and remove entries - only diff files
-            if !matches!(entry, TargetEntry::File { .. }) {
-                return None;
-            }
-
             let target_path = entry.path();
 
             // Skip if filtering and this file is not in the filter
@@ -224,6 +220,8 @@ fn build_interactive_file_diffs(
     entries
         .into_iter()
         .filter_map(|entry| {
+            // Interactive viewer shows textual file diffs only; directory and
+            // symlink changes are still reported by non-interactive mode.
             if !matches!(entry, TargetEntry::File { .. }) {
                 return None;
             }
@@ -351,7 +349,7 @@ fn run_impl(
         guisu_engine::state::Metadata::load(source_dir).context("Failed to load metadata")?;
 
     // Create ignore matcher from .guisu/ignores.toml
-    let ignore_matcher = guisu_config::IgnoreMatcher::from_ignores_toml(source_dir)
+    let ignore_matcher = guisu_config::IgnoreMatcher::from_config(source_dir, config)
         .context("Failed to load ignore patterns from .guisu/ignores.toml")?;
 
     // Read source state
@@ -473,12 +471,6 @@ fn diff_target_entry(
     let target_path = entry.path();
     let dest_path = dest_abs.join(target_path);
 
-    // Only process File entries
-    let (source_content, source_mode) = match entry {
-        TargetEntry::File { content, mode, .. } => (content.clone(), *mode),
-        _ => return Ok(String::new()),
-    };
-
     // Pre-compute the diff-header labels so every format branch agrees.
     let old_label = formatter.display(
         PathDisplayStyle::DiffHeader {
@@ -492,6 +484,16 @@ fn diff_target_entry(
         },
         target_path,
     );
+
+    let (source_content, source_mode) = match entry {
+        TargetEntry::File { content, mode, .. } => (content.clone(), *mode),
+        TargetEntry::Directory { mode, .. } => {
+            return diff_directory_entry(*mode, &dest_path, &old_label, &new_label, stats);
+        }
+        TargetEntry::Symlink { target, .. } => {
+            return diff_symlink_entry(target.as_path(), &dest_path, &old_label, &new_label, stats);
+        }
+    };
 
     // Check if destination exists
     if !dest_path.as_path().exists() {
@@ -615,6 +617,185 @@ fn diff_target_entry(
         dest_mode,
         effective_source_mode,
     ))
+}
+
+/// Describe a destination metadata entry's kind for mismatch output.
+fn describe_destination_type(metadata: &std::fs::Metadata) -> &'static str {
+    if metadata.file_type().is_symlink() {
+        "symlink"
+    } else if metadata.is_dir() {
+        "directory"
+    } else {
+        "file"
+    }
+}
+
+/// Format a directory's mode for display in diff headers.
+fn format_directory_mode(mode: Option<u32>) -> String {
+    mode.map_or_else(String::new, |m| {
+        let full = if m < 0o10000 { m | S_IFDIR } else { m };
+        format!("{full:06o}")
+    })
+}
+
+/// Diff a directory target against the destination.
+#[allow(clippy::too_many_lines)]
+fn diff_directory_entry(
+    source_mode: Option<u32>,
+    dest_path: &AbsPath,
+    old_label: &str,
+    new_label: &str,
+    stats: &DiffStats,
+) -> Result<String> {
+    let metadata = match fs::symlink_metadata(dest_path.as_path()) {
+        Ok(metadata) => Some(metadata),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(e).with_context(|| {
+                format!("Failed to read destination directory metadata: {dest_path}")
+            });
+        }
+    };
+
+    let Some(metadata) = metadata else {
+        stats.inc_added();
+        let mut output = String::new();
+        let _ = writeln!(
+            output,
+            "{} {}",
+            format!("+++ {new_label}").bold(),
+            format_directory_mode(source_mode).dimmed()
+        );
+        let _ = writeln!(output, "{} {}", "New directory".bold(), new_label.cyan());
+        return Ok(output);
+    };
+
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        stats.inc_modified();
+        let mut output = String::new();
+        let _ = writeln!(output, "{}", format!("--- {old_label}").bold());
+        let _ = writeln!(
+            output,
+            "{} {}",
+            format!("+++ {new_label}").bold(),
+            format_directory_mode(source_mode).dimmed()
+        );
+        let _ = writeln!(
+            output,
+            "{} {}",
+            "Expected a directory, found a".bold(),
+            describe_destination_type(&metadata).yellow()
+        );
+        return Ok(output);
+    }
+
+    #[cfg(unix)]
+    let dest_mode = {
+        use std::os::unix::fs::PermissionsExt;
+        Some(metadata.permissions().mode())
+    };
+    #[cfg(not(unix))]
+    let dest_mode: Option<u32> = None;
+
+    let mode_differs = if let Some(src_mode) = source_mode {
+        match dest_mode {
+            Some(destination_mode) => (src_mode & PERM_MASK) != (destination_mode & PERM_MASK),
+            None => true,
+        }
+    } else {
+        false
+    };
+
+    if !mode_differs {
+        stats.inc_unchanged();
+        return Ok(String::new());
+    }
+
+    stats.inc_modified();
+    let mut output = String::new();
+    let _ = writeln!(output, "{}", format!("--- {old_label}").bold());
+    let _ = writeln!(
+        output,
+        "{} {}",
+        format!("+++ {new_label}").bold(),
+        format_directory_mode(source_mode).dimmed()
+    );
+    let _ = writeln!(
+        output,
+        "{} {} -> {}",
+        "Directory mode".bold(),
+        format_directory_mode(dest_mode).dimmed(),
+        format_directory_mode(source_mode).green()
+    );
+    Ok(output)
+}
+
+/// Diff a symlink target against the destination.
+fn diff_symlink_entry(
+    source_target: &Path,
+    dest_path: &AbsPath,
+    old_label: &str,
+    new_label: &str,
+    stats: &DiffStats,
+) -> Result<String> {
+    let metadata = match fs::symlink_metadata(dest_path.as_path()) {
+        Ok(metadata) => Some(metadata),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(e).with_context(|| {
+                format!("Failed to read destination symlink metadata: {dest_path}")
+            });
+        }
+    };
+
+    let Some(metadata) = metadata else {
+        stats.inc_added();
+        let mut output = String::new();
+        let _ = writeln!(output, "{}", format!("+++ {new_label}").bold());
+        let _ = writeln!(
+            output,
+            "{} {} -> {}",
+            "New symlink".bold(),
+            new_label.cyan(),
+            source_target.display().to_string().green()
+        );
+        return Ok(output);
+    };
+
+    if !metadata.file_type().is_symlink() {
+        stats.inc_modified();
+        let mut output = String::new();
+        let _ = writeln!(output, "{}", format!("--- {old_label}").bold());
+        let _ = writeln!(output, "{}", format!("+++ {new_label}").bold());
+        let _ = writeln!(
+            output,
+            "{} {} -> {}",
+            "Expected a symlink, found a".bold(),
+            describe_destination_type(&metadata).yellow(),
+            source_target.display().to_string().green()
+        );
+        return Ok(output);
+    }
+
+    let existing_target = fs::read_link(dest_path.as_path())
+        .with_context(|| format!("Failed to read destination symlink: {dest_path}"))?;
+    if existing_target.as_path() == source_target {
+        stats.inc_unchanged();
+        return Ok(String::new());
+    }
+
+    stats.inc_modified();
+    let mut output = String::new();
+    let _ = writeln!(output, "{}", format!("--- {old_label}").bold());
+    let _ = writeln!(output, "{}", format!("+++ {new_label}").bold());
+    let _ = writeln!(
+        output,
+        "{} {} -> {}",
+        "Symlink target".bold(),
+        existing_target.display().to_string().red(),
+        source_target.display().to_string().green()
+    );
+    Ok(output)
 }
 
 /// Format file mode for display in file headers
@@ -1160,6 +1341,7 @@ mod tests {
         reason = "tests use known fixture indexes; production code is checked"
     )]
     use super::*;
+    use guisu_core::path::RelPath;
 
     // Tests for DiffCommand structure
 
@@ -1538,5 +1720,116 @@ mod tests {
 
         // Verify content is detected as binary
         assert!(is_binary(content));
+    }
+
+    fn temp_dest() -> (tempfile::TempDir, AbsPath, PathFormatter, RelPath) {
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        let root = AbsPath::new(std::fs::canonicalize(temp.path()).expect("canonicalize temp dir"))
+            .expect("abs");
+        let formatter = PathFormatter::new(&root);
+        let rel = RelPath::new(PathBuf::from("managed")).expect("rel");
+        (temp, root, formatter, rel)
+    }
+
+    #[test]
+    fn diff_directory_reports_added_and_matching_entries() {
+        let (_temp, root, formatter, rel) = temp_dest();
+        let dest_path = root.join(&rel);
+        let stats = DiffStats::new();
+
+        #[cfg(unix)]
+        let target_mode = Some(0o755);
+        #[cfg(not(unix))]
+        let target_mode = None;
+
+        let entry = TargetEntry::Directory {
+            path: rel.clone(),
+            mode: target_mode,
+        };
+        let out = diff_target_entry(&entry, &root, &stats, &formatter).expect("diff");
+        assert!(out.contains("New directory"), "output: {out}");
+        assert_eq!(stats.added(), 1);
+
+        std::fs::create_dir(dest_path.as_path()).expect("create dir");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dest_path.as_path(), std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+        }
+
+        let matching = TargetEntry::Directory {
+            path: rel,
+            mode: target_mode,
+        };
+        let stats = DiffStats::new();
+        let out = diff_target_entry(&matching, &root, &stats, &formatter).expect("diff");
+        assert!(
+            out.is_empty(),
+            "matching directory should have no diff: {out}"
+        );
+        assert_eq!(stats.unchanged(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn diff_directory_reports_mode_change() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_temp, root, formatter, rel) = temp_dest();
+        let dest_path = root.join(&rel);
+        std::fs::create_dir(dest_path.as_path()).expect("create dir");
+        std::fs::set_permissions(dest_path.as_path(), std::fs::Permissions::from_mode(0o700))
+            .expect("chmod");
+
+        let entry = TargetEntry::Directory {
+            path: rel,
+            mode: Some(0o755),
+        };
+        let stats = DiffStats::new();
+        let out = diff_target_entry(&entry, &root, &stats, &formatter).expect("diff");
+
+        assert!(out.contains("Directory mode"), "output: {out}");
+        assert!(out.contains("0700"), "output: {out}");
+        assert!(
+            out.contains("040755") || out.contains("0755"),
+            "output: {out}"
+        );
+        assert_eq!(stats.modified(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn diff_symlink_handles_added_match_dangling_and_change() {
+        let (_temp, root, formatter, rel) = temp_dest();
+        let dest_path = root.join(&rel);
+        let stats = DiffStats::new();
+
+        let entry = TargetEntry::Symlink {
+            path: rel.clone(),
+            target: PathBuf::from("missing-target"),
+        };
+        let out = diff_target_entry(&entry, &root, &stats, &formatter).expect("diff");
+        assert!(out.contains("New symlink"), "output: {out}");
+        assert!(out.contains("missing-target"), "output: {out}");
+        assert_eq!(stats.added(), 1);
+
+        std::os::unix::fs::symlink("missing-target", dest_path.as_path())
+            .expect("create dangling symlink");
+        let stats = DiffStats::new();
+        let out = diff_target_entry(&entry, &root, &stats, &formatter).expect("diff");
+        assert!(out.is_empty(), "matching dangling symlink: {out}");
+        assert_eq!(stats.unchanged(), 1);
+
+        let changed = TargetEntry::Symlink {
+            path: rel,
+            target: PathBuf::from("other-target"),
+        };
+        let stats = DiffStats::new();
+        let out = diff_target_entry(&changed, &root, &stats, &formatter).expect("diff");
+        assert!(out.contains("Symlink target"), "output: {out}");
+        assert!(out.contains("missing-target"), "output: {out}");
+        assert!(out.contains("other-target"), "output: {out}");
+        assert_eq!(stats.modified(), 1);
     }
 }

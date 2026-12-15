@@ -5,6 +5,10 @@
 //! exit code.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::indexing_slicing,
+    reason = "tests index known JSON fixture keys"
+)]
 
 use assert_cmd::Command;
 use pretty_assertions::assert_eq;
@@ -245,4 +249,126 @@ fn apply_with_failing_hook_applies_files_and_exits_non_zero() {
         "hello\n",
         "the files must still be applied"
     );
+}
+
+/// `hooks plan` reports what would run without executing hook commands.
+#[test]
+#[serial]
+fn hooks_plan_reports_and_does_not_execute() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    let dest = temp.path().join("dest");
+    let hooks_dir = source.join(".guisu/hooks/pre");
+    fs::create_dir_all(&hooks_dir).unwrap();
+    fs::create_dir_all(&dest).unwrap();
+    fs::write(
+        source.join(".guisu.toml"),
+        "[general]\nroot_entry = \"home\"\n",
+    )
+    .unwrap();
+    fs::write(
+        hooks_dir.join("10-plan.toml"),
+        r#"
+name = "plan-hook"
+cmd = "touch plan-marker"
+order = 10
+"#,
+    )
+    .unwrap();
+
+    let output = Command::cargo_bin("guisu")
+        .expect("guisu binary should build")
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .env("HOME", temp.path().join("home"))
+        .env("XDG_CONFIG_HOME", temp.path().join("config"))
+        .args([
+            "--source",
+            source.to_str().unwrap(),
+            "--dest",
+            dest.to_str().unwrap(),
+            "hooks",
+            "plan",
+        ])
+        .output()
+        .expect("run hooks plan");
+    assert!(
+        output.status.success(),
+        "hooks plan should succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("plan-hook"),
+        "plan should name the hook: {stdout}"
+    );
+    assert!(
+        stdout.contains("would run"),
+        "plan should report the planned status: {stdout}"
+    );
+    assert!(
+        !source.join("plan-marker").exists(),
+        "hooks plan must not execute the hook"
+    );
+}
+
+/// `hooks plan --format json` emits the structured plan.
+#[test]
+#[serial]
+fn hooks_plan_json_shape() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    let dest = temp.path().join("dest");
+    let hooks_dir = source.join(".guisu/hooks/pre");
+    fs::create_dir_all(&hooks_dir).unwrap();
+    fs::create_dir_all(&dest).unwrap();
+    fs::write(
+        source.join(".guisu.toml"),
+        "[general]\nroot_entry = \"home\"\n",
+    )
+    .unwrap();
+    fs::write(
+        hooks_dir.join("10-json.toml"),
+        r#"
+name = "json-hook"
+cmd = "true"
+order = 10
+mode = "once"
+"#,
+    )
+    .unwrap();
+
+    let output = Command::cargo_bin("guisu")
+        .expect("guisu binary should build")
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .env("HOME", temp.path().join("home"))
+        .env("XDG_CONFIG_HOME", temp.path().join("config"))
+        .args([
+            "--source",
+            source.to_str().unwrap(),
+            "--dest",
+            dest.to_str().unwrap(),
+            "hooks",
+            "plan",
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run hooks plan json");
+    assert!(
+        output.status.success(),
+        "hooks plan json should succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let value: serde_json::Value =
+        serde_json::from_str(&stdout).expect("hooks plan json should be valid JSON");
+    let hooks = value["hooks"].as_array().expect("hooks array");
+    let first = hooks.first().expect("one hook");
+    assert_eq!(first["stage"], "pre");
+    assert_eq!(first["name"], "json-hook");
+    assert_eq!(first["order"], 10);
+    assert_eq!(first["mode"], "once");
+    assert_eq!(first["would_run"], true);
+    assert_eq!(first["reason"], "would run");
 }

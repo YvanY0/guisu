@@ -9,12 +9,26 @@ guisu apply                 # apply everything
 guisu apply --dry-run       # show what would change, do not write
 guisu apply -i              # review each file's diff before applying
 guisu apply --force         # apply without the interactive review
+guisu apply --backup        # keep copies of overwritten/removed paths for undo
 guisu apply path1 path2     # apply only specific paths
+guisu undo                  # restore the latest --backup run
 ```
 
 ## What apply does
 
 For each managed path, Guisu compares the rendered, decrypted source with the destination. If they differ or the destination is missing, `apply` writes the source version. Local destination edits are overwritten by default; the database's last-applied state is still used by `status` and other commands, but does not block a normal apply.
+
+Source directories are created or updated, including their modes. Source symlinks are created as links (including dangling targets); an existing file, symlink, or empty directory at the destination is replaced, while a non-empty directory is not removed and causes an error. Remove directives from `.guisu/state.toml` run before entries are applied.
+
+`guisu update` fetches and updates the source repository before applying. It refuses uncommitted changes to tracked files and refuses incoming changes that would overwrite a colliding untracked file; pass `--force` to bypass both guards.
+
+Mutating commands (`apply`, `update`, `edit`, `undo`, and `init --apply`) take an exclusive lock under the state directory. A second guisu process fails immediately instead of interleaving writes.
+
+## Backup and undo
+
+Pass `--backup` to copy each existing destination file, symlink, or directory tree under `${XDG_STATE_HOME:-~/.local/state}/guisu/backups/<run-id>/` before it is overwritten or removed. Paths created by the run are recorded so they can be removed again. `--dry-run` does not create backups.
+
+`guisu undo` restores the latest run by default; pass a run id to select an older one, or `--dry-run` to preview. Undo removes paths the backed-up run created (leaving non-empty directories in place with a warning), restores overwritten files and links with their modes, and never deletes extra files or replaces a directory with a file.
 
 ## Interactive mode
 
@@ -41,11 +55,11 @@ guisu apply --interactive
 | `0` | All changes applied (or nothing to do). |
 | `1` | An error occurred. |
 
-For drift detection in CI, use `guisu verify` — it exits 1 on drift, 0 on a clean state.
+For drift detection in CI, use `guisu verify` — it exits 1 on drift, 0 on a clean state. Run `guisu doctor` to check paths, config, identities, state database, git, and hooks.
 
 ## Hooks
 
-`apply` runs pre- and post-hooks from `.guisu/hooks/pre/` and `.guisu/hooks/post/` around the apply. See [Hooks](../user-guide/hooks.md).
+`apply` runs pre- and post-hooks from `.guisu/hooks/pre/` and `.guisu/hooks/post/` around the apply. Hooks run for a top-level apply with no positional files and without `--dry-run`; the apply steps of `update`, `init --apply`, and `edit --apply` also run hooks. Hook `cmd` strings are rendered as templates. See [Hooks](../user-guide/hooks.md).
 
 ## Next step
 

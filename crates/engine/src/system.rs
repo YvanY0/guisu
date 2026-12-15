@@ -180,12 +180,23 @@ impl System for RealSystem {
     }
 
     fn remove(&self, path: &AbsPath) -> Result<()> {
-        let metadata = self.metadata(path)?;
+        // Use `symlink_metadata` so a symlink to a directory is unlinked as a
+        // link rather than treated as a directory (which would fail with
+        // `remove_dir`, or remove the directory contents on some platforms).
+        let metadata = fs::symlink_metadata(path.as_path()).map_err(|e| Error::Metadata {
+            path: path.as_path().to_path_buf(),
+            source: e,
+        })?;
         if metadata.is_dir() {
-            fs::remove_dir(path.as_path()).map_err(Error::Io)
-        } else {
-            fs::remove_file(path.as_path()).map_err(Error::Io)
+            return fs::remove_dir(path.as_path()).map_err(Error::Io);
         }
+        #[cfg(windows)]
+        if metadata.file_type().is_symlink()
+            && fs::metadata(path.as_path()).is_ok_and(|m| m.is_dir())
+        {
+            return fs::remove_dir(path.as_path()).map_err(Error::Io);
+        }
+        fs::remove_file(path.as_path()).map_err(Error::Io)
     }
 
     fn remove_all(&self, path: &AbsPath) -> Result<()> {
@@ -509,5 +520,54 @@ mod tests {
         let ops = sys.operations();
         assert_eq!(ops.len(), 1);
         assert!(matches!(&ops[0], Operation::Remove { .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_system_remove_unlinks_symlink_to_directory() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(root.path().join("target")).unwrap();
+        std::os::unix::fs::symlink(root.path().join("target"), temp.path().join("link")).unwrap();
+
+        let link = AbsPath::new(temp.path().join("link")).unwrap();
+        RealSystem.remove(&link).unwrap();
+
+        assert!(!temp.path().join("link").exists());
+        assert!(root.path().join("target").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_system_remove_unlinks_dangling_symlink() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let link_path = temp.path().join("dangling");
+        std::os::unix::fs::symlink(temp.path().join("missing"), &link_path).unwrap();
+
+        let link = AbsPath::new(link_path.clone()).unwrap();
+        RealSystem.remove(&link).unwrap();
+
+        assert!(!link_path.exists());
+        assert!(std::fs::symlink_metadata(&link_path).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_system_remove_removes_empty_directory_and_file() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let dir = temp.path().join("empty");
+        std::fs::create_dir(&dir).unwrap();
+        let file = temp.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+
+        RealSystem
+            .remove(&AbsPath::new(dir.clone()).unwrap())
+            .unwrap();
+        RealSystem
+            .remove(&AbsPath::new(file.clone()).unwrap())
+            .unwrap();
+
+        assert!(!dir.exists());
+        assert!(!file.exists());
     }
 }

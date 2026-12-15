@@ -114,14 +114,30 @@ const _: () = {
 impl RedbPersistentState {
     /// Create or open a persistent state database
     ///
+    /// On Unix the database file is restricted to owner-only permissions
+    /// because the rendered config cache can contain sensitive values.
+    ///
     /// # Errors
     ///
     /// Returns an error if the database cannot be created or opened (e.g., permission denied, disk full, corrupted database)
     pub fn new(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
         let db = Database::create(path).map_err(|e| Error::DatabaseTransaction {
             operation: "create",
             source: Box::new(e),
         })?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(
+                |error| Error::DatabaseTransaction {
+                    operation: "set_permissions",
+                    source: Box::new(error),
+                },
+            )?;
+        }
+
         Ok(Self { db })
     }
 

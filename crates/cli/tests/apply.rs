@@ -172,3 +172,78 @@ fn force_skips_the_interactive_review() {
         "--force must overwrite the changed destination"
     );
 }
+
+/// Source directories and symlinks (including a dangling target) are applied
+/// to the destination, and directory mode is propagated.
+#[cfg(unix)]
+#[test]
+#[serial]
+fn apply_creates_source_directories_and_dangling_symlinks() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TempDir::new().expect("create temp directory");
+    let (source, dest) = setup(temp.path());
+    let state = temp.path().join("state");
+
+    let source_dir = source.join("home/.config");
+    fs::create_dir_all(&source_dir).expect("create source directory");
+    fs::set_permissions(&source_dir, fs::Permissions::from_mode(0o750)).expect("chmod source");
+    std::os::unix::fs::symlink("missing-target", source.join("home/link"))
+        .expect("create dangling source symlink");
+
+    let output = run_apply(&source, &dest, &state, &[]);
+    assert!(
+        output.status.success(),
+        "apply should succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let applied_dir = dest.join(".config");
+    assert!(applied_dir.is_dir(), "source directory should be created");
+    let dir_mode = fs::metadata(&applied_dir)
+        .expect("dir metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(dir_mode, 0o750, "directory mode should be propagated");
+
+    let applied_link = dest.join("link");
+    let link_meta = fs::symlink_metadata(&applied_link).expect("symlink metadata");
+    assert!(link_meta.file_type().is_symlink());
+    assert_eq!(
+        fs::read_link(&applied_link).expect("read link"),
+        Path::new("missing-target")
+    );
+}
+
+/// A remove directive with a tilde resolves relative to the destination root
+/// and unlinks a dangling symlink.
+#[cfg(unix)]
+#[test]
+#[serial]
+fn apply_remove_directive_unlinks_dangling_symlink_under_dest_root() {
+    let temp = TempDir::new().expect("create temp directory");
+    let (source, dest) = setup(temp.path());
+    let state = temp.path().join("state");
+
+    let guisu_dir = source.join(".guisu");
+    fs::create_dir_all(&guisu_dir).expect("create .guisu");
+    fs::write(
+        guisu_dir.join("state.toml"),
+        "[remove]\npaths = [\"~/.stale-link\"]\n",
+    )
+    .expect("write state.toml");
+    let stale = dest.join(".stale-link");
+    std::os::unix::fs::symlink(dest.join("missing"), &stale).expect("create dangling symlink");
+
+    let output = run_apply(&source, &dest, &state, &[]);
+    assert!(
+        output.status.success(),
+        "apply should succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        fs::symlink_metadata(&stale).is_err(),
+        "link should be removed"
+    );
+}

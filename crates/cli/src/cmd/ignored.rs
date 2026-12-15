@@ -42,10 +42,10 @@ pub fn run_list(source_dir: &Path, dest_dir: &Path, config: &Config) -> Result<(
     let paths = crate::common::ResolvedPaths::resolve(source_dir, dest_dir, config)?;
     let source_abs = &paths.dotfiles_dir;
 
-    // Load ignore patterns from source_dir/.guisu/ignores.toml
+    // Load ignore patterns from the [ignore] config table and .guisu/ignores.toml
     // Use dotfiles_dir as the match root so patterns match relative to the dotfiles directory
-    let matcher = IgnoreMatcher::from_ignores_toml(source_dir)
-        .context("Failed to load ignore patterns from .guisu/ignores.toml")?;
+    let matcher = IgnoreMatcher::from_config(source_dir, config)
+        .context("Failed to load ignore patterns from [ignore] and .guisu/ignores.toml")?;
 
     // Read ALL source files (without filtering by ignore patterns)
     let source_state =
@@ -145,19 +145,16 @@ pub fn run_list(source_dir: &Path, dest_dir: &Path, config: &Config) -> Result<(
 /// Run ignored show command
 ///
 /// Shows the ignore rules that apply to the current platform.
-/// This reads from .guisu/ignores.toml in the source directory.
+/// This combines the `[ignore]` config table with `.guisu/ignores.toml`
+/// in the source directory.
 ///
 /// # Errors
 ///
 /// Returns an error if loading .guisu/ignores.toml fails
-pub fn run_show(source_dir: &Path, _config: &Config, show_all: bool) -> Result<()> {
+pub fn run_show(source_dir: &Path, config: &Config, show_all: bool) -> Result<()> {
     let platform = CURRENT_PLATFORM.os.as_str();
 
-    // Load ignore config from source_dir/.guisu/ignores.toml
-    // Note: ignores.toml is always in source_dir, not in dotfiles_dir
-    // (dotfiles_dir might be source_dir/root_entry if root_entry is set)
-    let ignores_config =
-        IgnoresConfig::load(source_dir).context("Failed to load .guisu/ignores.toml")?;
+    let ignores_config = effective_ignores_config(source_dir, config)?;
 
     // Helper to display a section
     let display_section = |section_name: &str, patterns: &[String], is_current: bool| {
@@ -221,6 +218,33 @@ pub fn run_show(source_dir: &Path, _config: &Config, show_all: bool) -> Result<(
     }
 
     Ok(())
+}
+
+/// Merge the `[ignore]` config table with `.guisu/ignores.toml`
+///
+/// Config rules come first, followed by any missing ignores.toml rules.
+/// Duplicates are skipped because `Config::load_with_variables` already
+/// folds `ignores.toml` into `config.ignore`.
+fn effective_ignores_config(source_dir: &Path, config: &Config) -> Result<IgnoresConfig> {
+    let ignores_config =
+        IgnoresConfig::load(source_dir).context("Failed to load .guisu/ignores.toml")?;
+
+    Ok(IgnoresConfig {
+        global: merge_rule_lists(&config.ignore.global, &ignores_config.global),
+        darwin: merge_rule_lists(&config.ignore.darwin, &ignores_config.darwin),
+        linux: merge_rule_lists(&config.ignore.linux, &ignores_config.linux),
+        windows: merge_rule_lists(&config.ignore.windows, &ignores_config.windows),
+    })
+}
+
+fn merge_rule_lists(base: &[String], extra: &[String]) -> Vec<String> {
+    let mut merged = Vec::with_capacity(base.len().saturating_add(extra.len()));
+    for pattern in base.iter().chain(extra) {
+        if !merged.contains(pattern) {
+            merged.push(pattern.clone());
+        }
+    }
+    merged
 }
 
 #[cfg(test)]
@@ -604,6 +628,52 @@ windows = ["Thumbs.db"]
         assert!(
             result.is_ok(),
             "Should work with custom root_entry: {result:?}"
+        );
+    }
+
+    #[test]
+    fn test_effective_ignores_merges_config_table_and_ignores_toml() {
+        let (temp, mut config) = setup_test_env();
+        config.ignore.global = vec!["*.cfg".to_owned(), "*.log".to_owned()];
+        config.ignore.linux = vec!["*.linux-cfg".to_owned()];
+
+        let effective = effective_ignores_config(temp.path(), &config).unwrap();
+
+        assert_eq!(
+            effective.global,
+            vec![
+                "*.cfg".to_owned(),
+                "*.log".to_owned(),
+                "*.tmp".to_owned(),
+                ".DS_Store".to_owned(),
+            ]
+        );
+        assert_eq!(
+            effective.linux,
+            vec!["*.linux-cfg".to_owned(), "~/.cache/".to_owned()]
+        );
+        assert!(
+            effective.darwin.iter().any(|rule| rule == ".Trash/"),
+            "ignores.toml platform rules should still be present"
+        );
+    }
+
+    #[test]
+    fn test_run_show_includes_config_ignore_table() {
+        let temp = TempDir::new().unwrap();
+        let source_dir = temp.path();
+
+        let guisu_dir = source_dir.guisu_dir();
+        fs::create_dir_all(&guisu_dir).unwrap();
+        fs::write(guisu_dir.join("ignores.toml"), "global = [\"*.log\"]").unwrap();
+
+        let mut config = Config::default();
+        config.ignore.global = vec!["*.cfg".to_owned()];
+
+        let result = run_show(source_dir, &config, false);
+        assert!(
+            result.is_ok(),
+            "run_show should include config ignore rules"
         );
     }
 }

@@ -28,10 +28,10 @@ The full schema of `.guisu.toml`. Every key is optional; Guisu applies a default
 | --- | --- | --- | --- |
 | `identity` | path | `~/.config/guisu/key.txt` | Overrides the default identity path. The default location is optional: if the file is missing there is simply no identity. A configured path that is missing is reported, and becomes an error when a value needs decrypting. |
 | `identities` | list of path (nullable) | `null` | Multiple identity files; any one can decrypt. |
-| `recipient` | string | — | Single post-quantum age recipient. |
-| `recipients` | list of string | `[]` | Multiple post-quantum recipients; encryption writes to all. |
+| `recipient` | string | — | Single post-quantum age recipient used whenever guisu encrypts. |
+| `recipients` | list of string | `[]` | Multiple post-quantum recipients; encryption writes to all. Used by `add --encrypt`, `edit`, and `age encrypt`. |
 | `derive` | bool | `false` | Derive a recipient from the identity for encryption. Alias: `symmetric`. |
-| `failOnDecryptError` | bool | `true` | Fail `apply` if an `.age` file or an inline `age:` value cannot be decrypted, or if no identity is available to decrypt it. `false` logs a warning and continues with encrypted content. |
+| `failOnDecryptError` | bool | `true` | Fail when an actual inline `age:` value cannot be decrypted (wrong identity or corrupt value), or when no identity is available to decrypt one. Only detected inline ciphertext counts: plain text such as `image:foo`, `message: secret`, or `age:short` passes without an identity. `.age` files always require decryption. `false` logs a warning and leaves inline ciphertext intact. |
 
 ## `[bitwarden]`
 
@@ -62,7 +62,7 @@ The full schema of `.guisu.toml`. Every key is optional; Guisu applies a default
 | `linux` | list of string | `[]` | Linux-only ignores. |
 | `windows` | list of string | `[]` | Windows-only ignores. |
 
-Patterns are gitignore-style: glob with `*`, `?`, `**`, negation with `!`, and trailing `/` for directory-only. Ignore patterns also live in `.guisu/ignores.toml` (same four arrays) and are merged with the `[ignore]` table.
+Patterns are gitignore-style: glob with `*`, `?`, `**`, negation with `!`, and trailing `/` for directory-only. Ignore patterns also live in `.guisu/ignores.toml` (same four arrays) and are merged with the `[ignore]` table for matching and for `guisu ignored rules` display.
 
 ## `[variables]`
 
@@ -87,6 +87,8 @@ Precedence, highest first:
 5. Defaults (compiled in).
 
 By default the config file is `<source>/.guisu.toml` (or `.guisu.toml.j2`), inside the source repository on purpose; `--config` / `GUISU_CONFIG` can point at a file elsewhere.
+
+A rendered `.guisu.toml.j2` is cached in the state DB under a key covering both template content and the rendering context (system information, environment, and guisu path fields), so changes to an environment variable, hostname, or source path invalidate the cache. Config templates do not receive user `[variables]` because the config defining them has not been loaded yet; regular `.j2` templates do.
 
 Run `guisu info --all` to see the merged result.
 

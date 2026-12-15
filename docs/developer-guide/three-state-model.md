@@ -24,14 +24,14 @@ The bold arrows show the **writes** the apply loop performs. The persistent hash
 
 | Store | Where it lives | Mutable? | Notes |
 | --- | --- | --- | --- |
-| **Source** | Files in the source repository (filesystem) | Read-only during apply | Filenames encode extensions (`.j2`, `.age`, `.j2.age`); file mode bits come from `metadata().mode()`. |
-| **Target** | Rendered, decrypted content (in memory) | Recomputed on demand | Always the desired post-`apply` state for a given source. |
+| **Source** | Files in the source repository (filesystem) | Read-only during apply | Includes regular files, directories, and real symlinks. File names encode extensions (`.j2`, `.age`, `.j2.age`), and file/directory mode bits come from `metadata().mode()`. Directory and symlink names are not extension-stripped; symlink targets are recorded without following links. |
+| **Target** | Rendered, decrypted content (in memory) | Recomputed on demand | Always the desired post-`apply` state for a given source. Inline `age:` values are decrypted strictly by default; only actual detected ciphertext is treated as encrypted. |
 | **Destination** | The actual files on the user's machine (filesystem) | Read + Write | Where the user's dotfiles actually live. |
-| **Persistent** | `redb` database at `${XDG_STATE_HOME:-~/.local/state}/guisu/state.db` | Written after a successful apply | Content hash + mode of the last applied target. |
+| **Persistent** | `redb` database at `${XDG_STATE_HOME:-~/.local/state}/guisu/state.db` (mode `0600` on Unix) | Written after a successful apply | Content hash + mode of the last applied target, hook state, and the rendered config-template cache keyed by template content and context. |
 
 ## Status types
 
-For each managed file, `guisu status` computes a status by comparing target, destination, and the database hash. Normal `guisu apply` does not gate writes on this status; if target and destination differ, source is applied. The status enum (`FileStatus`) is defined in the CLI crate (`crates/cli/src/cmd/status.rs`) and has five variants. Removals are expressed via `Metadata::remove` in `.guisu/state.toml` and processed in an apply pre-pass.
+For each managed file, `guisu status` computes a status by comparing target, destination, and the database hash. Normal `guisu apply` does not gate writes on this status; if target and destination differ, source is applied. The status enum (`FileStatus`) is defined in the CLI crate (`crates/cli/src/cmd/status.rs`) and has five variants. Removals are expressed via `Metadata::remove` in `.guisu/state.toml` and processed in an apply pre-pass: paths are dest-relative, a leading `~/` resolves against the destination root, absolute paths and `..` are rejected, symlinked parents escaping the root are rejected, and dangling symlinks are unlinked. `guisu update` separately refuses a dirty tracked worktree or incoming collisions with untracked paths unless `--force` is passed.
 
 | Status | Label | Meaning | Default action |
 | --- | --- | --- | --- |
@@ -96,13 +96,13 @@ pub struct FileAttributes {
 }
 ```
 
-`is_template` and `is_encrypted` are decoded from the filename
-extension at read time. `mode` is read from the source file's
-`metadata().mode()` and propagated to the destination by `apply`. The
+`is_template` and `is_encrypted` are decoded from the filename extension at read time, for regular files only. `mode` is read from the source file's `metadata().mode()` and propagated to the destination by `apply` for files and directories. Symlinks carry their recorded link target instead. The
 permission-related bitflags (`private_` / `readonly_` / `executable_`
 / `dot_` / `exact_`) and the entry-type prefixes (`modify_` /
 `remove_` / `symlink_`) are no longer recognized. See
 [User Guide — File Attributes](../user-guide/file-attributes.md).
+
+`guisu edit` handles inline values by decrypting each one into a visible marker pair in a `0700` temp directory (`0600` file under the system temp directory). On save it re-encrypts the marker contents; invalid or removed markers abort without writing the source.
 
 ## See also
 

@@ -2,6 +2,8 @@
 
 Hooks are scripts that run before or after an `apply`. They live under `.guisu/hooks/` in the source repository, version-controlled alongside your dotfiles.
 
+Hooks run around top-level `apply` (when no positional file arguments are given and `--dry-run` is not set), around the apply step of `update`, and around the apply performed by `init --apply` and `edit --apply`.
+
 ## Layout
 
 Hooks are discovered in **flat** `pre/` and `post/` directories. Each entry is
@@ -25,8 +27,10 @@ points at a `cmd` or `script`:
   default `order` value (0, 10, 20, …).
 - Hidden files (`.*`) and editor backups (`*~`, `*.swp`) are skipped.
 
-There is **no** `always/` / `once/` / `onchange/` subdirectory tree, and **no**
-platform subdirectories — both are TOML fields on a hook definition, see below.
+There is **no** `always/` / `once/` / `onchange/` subdirectory tree, and no
+`pre/<platform>/` or `post/<platform>/` directories: mode and platforms are
+TOML fields on a hook definition. Platform-specific script bodies do live under
+`scripts/{platform}/`; see below.
 
 ## Script vs TOML hook
 
@@ -61,13 +65,30 @@ A hook must have exactly one of `cmd` or `script`.
 
 Mode is recorded in the state DB (`state.db`), not in `.guisu/state.toml`.
 
+## Planning hooks
+
+`guisu hooks plan` reports what would happen without executing any hook or
+writing state:
+
+```bash
+guisu hooks plan
+guisu hooks plan --format json
+```
+
+Each entry reports the stage, name, order, mode, platforms, and a reason; JSON
+output also includes a `would_run` boolean. Reasons include `would run`,
+`would run (content changed)`, `skipped (unchanged)`,
+`skipped: mode=once already executed`, and `skipped: platform mismatch`. The
+plan reads the persisted hook state, renders `cmd` and `.j2` script bodies, and
+hashes the rendered content for `mode = "onchange"` comparison.
+
 ## Script interpreter
 
 The script interpreter is auto-detected from the shebang line. `#!/bin/bash`, `#!/usr/bin/env python3`, `#!/usr/bin/env nix-shell`, etc. all work. A bare executable script with no shebang is executed as-is; a non-executable, non-`cmd` file is skipped with a warning.
 
 ## Template rendering
 
-Hook scripts ending in `.j2` (and `cmd` strings are always rendered) are rendered as templates before execution. `{{ system.os }}`, `{{ guisu.srcDir }}`, `{{ guisu.workingTree }}`, `{{ guisu.dstDir }}`, etc. are available. Branch on platform inside a single hook file:
+Hook scripts ending in `.j2` (and `cmd` strings are always rendered) are rendered as templates before execution. `{{ system.os }}`, `{{ guisu.srcDir }}`, `{{ guisu.workingTree }}`, `{{ guisu.dstDir }}`, etc. are available. For `mode = "onchange"`, the hash is computed over the rendered `cmd` or script content, so a template change that alters the output triggers the hook again. Branch on platform inside a single hook file:
 
 ```bash
 #!/bin/bash
@@ -89,7 +110,7 @@ cmd = "brew bundle"
 platforms = ["darwin"]
 ```
 
-There are no platform subdirectories to create — the filter is the field.
+There are no platform subdirectories under `pre/` or `post/`; the filter is the field. Platform script bodies live under `scripts/{platform}/`, as described next.
 
 ### Platform-specific scripts
 
@@ -147,7 +168,8 @@ platform subdirectories of `scripts/`.
 A hook script that exits with a non-zero status **fails the run**:
 
 - `guisu hooks run` exits with a non-zero status.
-- `guisu apply` still applies the files, but exits with a non-zero status.
+- Apply-like commands (`apply`, `update`, `init --apply`, `edit --apply`) still
+  apply the files, but exit with a non-zero status.
 
 Guisu adds **no diagnostic of its own** for a script that ran and failed. The
 script's stdout and stderr are the report, so print the error where it
@@ -189,5 +211,5 @@ not exposed to scripts as environment variables.
 
 ## See also
 
-- [Reference — Commands](../reference/commands.md#guisu-hooks) for `guisu hooks run/list/show`.
+- [Reference — Commands](../reference/commands.md#guisu-hooks) for `guisu hooks run/list/show/plan`.
 - [Three-State Model](../developer-guide/three-state-model.md) for where hook state is recorded.

@@ -136,7 +136,7 @@ impl TemplateEngine {
     /// Create a template engine with all configuration options
     ///
     /// This is the most complete constructor that accepts:
-    /// - Identities for encryption/decryption
+    /// - Identities for decrypting pre-encrypted `age:` values
     /// - Template directory for include/includeTemplate
     /// - Bitwarden provider selection (currently "bw"; "bws" for Bitwarden
     ///   Secrets is configured separately via the env wrapper). The value is
@@ -199,16 +199,13 @@ impl TemplateEngine {
         env.add_function("split", functions::split);
         env.add_function("join", functions::join);
 
-        // Register decrypt filter with captured identities
+        // Register decrypt filter with captured identities. Templates supply
+        // pre-encrypted `age:` values (e.g. from `guisu age encrypt`); there is
+        // deliberately no encrypt filter because age nonces are random and
+        // would make every render differ.
         let identities_clone = Arc::clone(identities);
         env.add_filter("decrypt", move |value: &str| {
             functions::decrypt(value, &identities_clone)
-        });
-
-        // Register encrypt filter with captured identities
-        let identities_clone = Arc::clone(identities);
-        env.add_filter("encrypt", move |value: &str| {
-            functions::encrypt(value, &identities_clone)
         });
 
         // Set up smart template loader with platform support
@@ -610,20 +607,26 @@ mod tests {
     }
 
     #[test]
-    fn test_encrypt_decrypt_filters() {
+    fn test_decrypt_filter_with_preecrypted_value() {
         let identity = Identity::generate();
+        let encrypted = guisu_crypto::encrypt_inline("secret", &[identity.to_public()]).unwrap();
         let engine = TemplateEngine::with_identities(vec![identity]);
         let ctx = TemplateContext::new();
 
-        // Test encryption
-        let template = "{{ 'secret' | encrypt }}";
-        let encrypted = engine.render_str(template, &ctx).unwrap();
-        assert!(encrypted.starts_with("age:"));
-
-        // Test decryption roundtrip
         let decrypt_template = format!("{{{{ '{encrypted}' | decrypt }}}}");
         let decrypted = engine.render_str(&decrypt_template, &ctx).unwrap();
         assert_eq!(decrypted, "secret");
+    }
+
+    #[test]
+    fn test_encrypt_filter_is_not_registered() {
+        let engine = TemplateEngine::new();
+        let ctx = TemplateContext::new();
+
+        assert!(
+            engine.render_str("{{ 'secret' | encrypt }}", &ctx).is_err(),
+            "the encrypt filter must not be available"
+        );
     }
 
     #[test]

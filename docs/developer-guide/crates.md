@@ -24,11 +24,11 @@ age encryption, file and inline. Built on the `age` crate.
 
 | Module | Public API |
 | --- | --- |
-| `age.rs` | `decrypt_file_content`, `encrypt_file_content`, `decrypt_inline`, `encrypt_inline`. |
+| `age.rs` | `decrypt_file_content`, `decrypt_file_content_strict`, `encrypt_file_content`, `decrypt_inline`, `encrypt_inline`, `inline_encrypted_ranges`, `has_inline_encrypted_values`. |
 | `identity.rs` | `load_identities(path)` — read post-quantum age identity files. |
 | `recipient.rs` | Parse post-quantum recipient strings and derive recipients from identities. |
 
-Encryption writes to all configured recipients; decryption tries each identity in order until one works.
+Encryption writes to all configured recipients; decryption tries each identity in order until one works. Inline detection only treats plausible ciphertext at a word boundary as an `age:` value, so ordinary text like `image:foo`, `message: secret`, or `age:short` passes through. `decrypt_file_content_strict` fails if any detected value cannot be decrypted, while `decrypt_file_content` leaves failures intact and warns.
 
 ## `guisu-vault`
 
@@ -77,11 +77,11 @@ the workspace.
 
 | Module | What it contains |
 | --- | --- |
-| `config.rs` | The `Config` struct and sub-configs (`GeneralConfig`, `AgeConfig`, `BitwardenConfig`, `UiConfig`, `IgnoreConfig`, `EditConfig`). |
+| `config.rs` | The `Config` struct and sub-configs (`GeneralConfig`, `AgeConfig`, `BitwardenConfig`, `UiConfig`, `IgnoreConfig`, `EditConfig`). `Config::age_encryption_recipients` resolves configured `[age]` recipients, falling back to identity public keys. |
 | `dirs.rs` | XDG-compliant directory helpers: `data_dir`, `state_dir`, `default_source_dir`, `default_age_identity`. |
 | `env.rs` | `Env` — typed read-only view of the process environment. Production code uses `Env::system()`; tests use `Env::with_overrides` to inject deterministic values without `unsafe`. Includes themed accessors (`editor`, `pager`, `username`) that bake the `VISUAL→EDITOR` and `USER→USERNAME` fallback chains into one place. `.clippy.toml`'s `disallowed-methods` lint bans raw `std::env::var*` calls in every other crate. |
 | `ignores.rs` | `IgnoresConfig` and the loader for the single `.guisu/ignores.toml` file (with `global` / `darwin` / `linux` / `windows` arrays). |
-| `patterns.rs` | `IgnoreMatcher` — gitignore-style pattern compilation. |
+| `patterns.rs` | `IgnoreMatcher` — gitignore-style pattern compilation. `IgnoreMatcher::from_config(source_dir, config)` merges the `[ignore]` table with `.guisu/ignores.toml` for the current platform. |
 | `variables.rs` | Per-platform variable loading (`.guisu/variables/*.toml` and `.guisu/variables/<os>/*.toml`). |
 
 ```rust
@@ -99,7 +99,7 @@ The three-state model and the apply loop. The largest crate by line count.
 
 | Module | What it contains |
 | --- | --- |
-| `state/` | `mod.rs`: `SourceState`, `TargetState`, `DestinationState`, `PersistentState` trait, `EntryState`, `HookState`. `persistence.rs`: `RedbPersistentState` and the redb implementation. |
+| `state/` | `mod.rs`: `SourceState` (walks files, directories, and symlinks), `TargetState`, `DestinationState`, `PersistentState` trait, `EntryState`, `HookState`. `persistence.rs`: `RedbPersistentState` and the redb implementation; the state DB is restricted to `0600` on Unix. |
 | `entry.rs` | `SourceEntry`, `TargetEntry`, `DestEntry`, `EntryKind`. |
 | `attr.rs` | `FileAttributes` (plain struct: `is_template`, `is_encrypted`, `mode`). |
 | `content.rs` | The raw byte pipeline: the `Decryptor` trait. Template rendering uses `guisu_core::TemplateRenderer`. |
@@ -110,7 +110,7 @@ The three-state model and the apply loop. The largest crate by line count.
 | `validator.rs` | Cross-state validation. |
 | `verify.rs` | Per-entry drift detection between target and destination; shared comparison primitive for `apply`/`verify`. |
 | `git.rs` | In-process git operations (init, fetch, merge) using `git2`. |
-| `hooks/` | Pre/post hook discovery and execution (modes: `always`/`once`/`onchange`). |
+| `hooks/` | Pre/post hook discovery and execution (modes: `always`/`once`/`onchange`). `cmd` strings are rendered as templates before execution, and `onchange` hashes the rendered command or script content. |
 | `adapters/` | Alternative implementations (e.g. for tests). |
 
 ## `guisu-cli`
@@ -120,8 +120,11 @@ Binary + library. The binary entry point is `src/main.rs`, which delegates to `g
 | Module | What it contains |
 | --- | --- |
 | `lib.rs` | `Cli` (clap derive) and `Commands` enum. |
-| `cmd/` | One file per subcommand: `add.rs`, `age.rs`, `apply.rs`, `cat.rs`, `completion.rs`, `diff.rs`, `edit.rs`, `hooks.rs`, `ignored.rs`, `info.rs`, `init.rs`, `status.rs`, `templates.rs`, `update.rs`, `variables.rs`, `verify.rs`. |
+| `cmd/` | One file per subcommand: `add.rs`, `age.rs`, `apply.rs`, `cat.rs`, `completion.rs`, `diff.rs`, `doctor.rs`, `edit.rs`, `hooks.rs`, `ignored.rs`, `info.rs`, `init.rs`, `status.rs`, `templates.rs`, `undo.rs`, `update.rs`, `variables.rs`, `verify.rs`. `edit.rs` also holds the marker parsing and rewriting helpers for marker-safe inline secret edits. |
+| `backup.rs` | Run-directory layout, manifest validation, and capture/restore helpers for `apply --backup` and `undo`. |
+| `lock.rs` | Cross-process advisory lock (`guisu.lock` in the state directory) held by mutating commands. |
 | `command.rs` | The `Command` trait implemented by every subcommand. |
+| `logging.rs` | `tracing` setup; `--log-file` is opened in append mode with `0600` permissions on Unix. |
 | `common.rs` | `RuntimeContext` — shared state (config, paths, etc.) passed to every command. |
 | `conflict.rs` | Change classification and the per-file apply review prompt. |
 | `ui/` | Reusable TUI widgets: diff viewers, editors, progress indicators. |

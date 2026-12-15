@@ -627,53 +627,73 @@ impl SourceState {
     /// # Errors
     ///
     /// Returns an error if the directory cannot be read or files cannot be processed (e.g., permission denied, I/O error, invalid attributes, invalid path structure)
+    #[allow(clippy::too_many_lines)]
     pub fn read_with_matcher(
         root: AbsPath,
         matcher: Option<&guisu_config::IgnoreMatcher>,
     ) -> Result<Self> {
         use rayon::prelude::*;
 
+        #[derive(Clone, Copy)]
+        enum WalkedKind {
+            File,
+            Directory,
+            Symlink,
+        }
+
         let root_path = root.as_path();
 
-        // First, collect all file paths (WalkDir must be sequential)
-        let file_paths: Vec<std::path::PathBuf> = WalkDir::new(root_path)
+        // First, collect all supported paths (WalkDir must be sequential).
+        // Note: With rootEntry enforced (defaults to "home"), all dotfiles are
+        // in a subdirectory, so we don't need to skip .git, .guisu, etc.
+        let mut walked: Vec<(std::path::PathBuf, WalkedKind)> = Vec::new();
+        for entry in WalkDir::new(root_path)
             .follow_links(false)
             .into_iter()
             .filter_map(std::result::Result::ok)
-            .filter_map(|entry| {
-                let path = entry.path();
+        {
+            let path = entry.path();
 
-                // Skip the root directory itself
-                if path == root_path {
-                    return None;
-                }
+            // Skip the root directory itself
+            if path == root_path {
+                continue;
+            }
 
-                // Only process files, not directories
-                // Note: With rootEntry enforced (defaults to "home"), all dotfiles are in a
-                // subdirectory, so we don't need to skip .git, .guisu, etc.
-                if !entry.file_type().is_file() {
-                    return None;
-                }
+            let file_type = entry.file_type();
+            let kind = if file_type.is_dir() {
+                WalkedKind::Directory
+            } else if file_type.is_symlink() {
+                WalkedKind::Symlink
+            } else if file_type.is_file() {
+                WalkedKind::File
+            } else {
+                // Unsupported entry types (fifos, sockets, devices) are skipped.
+                continue;
+            };
 
-                // Apply ignore matcher if provided
-                if let Some(matcher) = matcher
-                    && let Ok(rel_path) = path.strip_prefix(root_path)
-                    && matcher.is_ignored(rel_path, false)
-                {
-                    return None;
-                }
+            // Apply ignore matcher if provided
+            if let Some(matcher) = matcher
+                && let Ok(rel_path) = path.strip_prefix(root_path)
+                && matcher.is_ignored(rel_path, matches!(kind, WalkedKind::Directory))
+            {
+                continue;
+            }
 
-                Some(path.to_path_buf())
-            })
-            .collect();
+            walked.push((path.to_path_buf(), kind));
+        }
 
-        // Now process all files in parallel (metadata reading + attribute parsing)
+        // WalkDir's traversal order depends on the filesystem's directory
+        // iteration order. Sorting makes entry processing and error reporting
+        // deterministic.
+        walked.sort_by(|a, b| a.0.cmp(&b.0));
+
+        // Now process all entries in parallel (metadata reading + attribute parsing)
         // Pre-wrap root_path in Arc to avoid cloning in parallel error paths
         let root_path_arc = Arc::new(root_path.to_path_buf());
 
-        let entries: Result<Vec<_>> = file_paths
+        let entries: Result<Vec<_>> = walked
             .par_iter()
-            .map(|path| {
+            .map(|(path, kind)| {
                 // Get relative path from root
                 let rel_path =
                     path.strip_prefix(root_path)
@@ -684,7 +704,6 @@ impl SourceState {
 
                 let source_rel_path = SourceRelPath::new(rel_path.to_path_buf())?;
 
-                // Parse attributes from filename
                 let file_name = path
                     .file_name()
                     .ok_or_else(|| {
@@ -692,42 +711,104 @@ impl SourceState {
                     })?
                     .to_string_lossy();
 
-                let metadata = std::fs::metadata(path).map_err(|e| Error::FileRead {
-                    path: root
-                        .join(&source_rel_path.to_rel_path())
-                        .as_path()
-                        .to_path_buf(),
-                    source: e,
-                })?;
-
-                #[cfg(unix)]
-                let permissions = {
-                    use std::os::unix::fs::PermissionsExt;
-                    Some(metadata.permissions().mode())
+                let target_path_for = |target_name: &str| -> Result<RelPath> {
+                    let target_rel = if let Some(parent) = rel_path.parent() {
+                        parent.join(target_name)
+                    } else {
+                        std::path::PathBuf::from(target_name)
+                    };
+                    RelPath::new(target_rel)
                 };
 
-                #[cfg(not(unix))]
-                let permissions = None;
+                match kind {
+                    WalkedKind::File => {
+                        // Parse attributes from filename
+                        let metadata = std::fs::metadata(path).map_err(|e| Error::FileRead {
+                            path: root
+                                .join(&source_rel_path.to_rel_path())
+                                .as_path()
+                                .to_path_buf(),
+                            source: e,
+                        })?;
 
-                let (attrs, target_name) =
-                    FileAttributes::parse_from_source(&file_name, permissions);
+                        #[cfg(unix)]
+                        let permissions = {
+                            use std::os::unix::fs::PermissionsExt;
+                            Some(metadata.permissions().mode())
+                        };
 
-                // Calculate target path
-                let target_rel = if let Some(parent) = rel_path.parent() {
-                    parent.join(&target_name)
-                } else {
-                    std::path::PathBuf::from(&target_name)
-                };
+                        #[cfg(not(unix))]
+                        let permissions = None;
 
-                let target_path = RelPath::new(target_rel)?;
+                        let (attrs, target_name) =
+                            FileAttributes::parse_from_source(&file_name, permissions);
 
-                let source_entry = SourceEntry::File {
-                    source_path: source_rel_path,
-                    target_path: target_path.clone(),
-                    attributes: attrs,
-                };
+                        let target_path = target_path_for(&target_name)?;
 
-                Ok((target_path, source_entry))
+                        let source_entry = SourceEntry::File {
+                            source_path: source_rel_path,
+                            target_path: target_path.clone(),
+                            attributes: attrs,
+                        };
+
+                        Ok((target_path, source_entry))
+                    }
+
+                    WalkedKind::Directory => {
+                        // Directories don't carry template/encryption attributes
+                        // and keep their original name.
+                        let metadata =
+                            std::fs::symlink_metadata(path).map_err(|e| Error::Metadata {
+                                path: path.clone(),
+                                source: e,
+                            })?;
+
+                        #[cfg(unix)]
+                        let mode = {
+                            use std::os::unix::fs::PermissionsExt;
+                            Some(metadata.permissions().mode())
+                        };
+
+                        #[cfg(not(unix))]
+                        let mode = None;
+
+                        let attrs = FileAttributes {
+                            is_template: false,
+                            is_encrypted: false,
+                            mode,
+                        };
+
+                        let target_path = target_path_for(&file_name)?;
+
+                        let source_entry = SourceEntry::Directory {
+                            source_path: source_rel_path,
+                            target_path: target_path.clone(),
+                            attributes: attrs,
+                        };
+
+                        Ok((target_path, source_entry))
+                    }
+
+                    WalkedKind::Symlink => {
+                        // Never follow symlinks: record the link target as-is.
+                        let link_target = std::fs::read_link(path).map_err(|source| {
+                            Error::Io(std::io::Error::new(
+                                source.kind(),
+                                format!("Failed to read symlink {}: {source}", path.display()),
+                            ))
+                        })?;
+
+                        let target_path = target_path_for(&file_name)?;
+
+                        let source_entry = SourceEntry::Symlink {
+                            source_path: source_rel_path,
+                            target_path: target_path.clone(),
+                            link_target,
+                        };
+
+                        Ok((target_path, source_entry))
+                    }
+                }
             })
             .collect();
 
@@ -1018,6 +1099,161 @@ files = ["~/.config/once.txt"]
         let collected: Vec<&str> = m.remove.iter().collect();
         assert!(collected.contains(&"~/.cache/foo"));
         assert!(collected.contains(&"~/.config/dead"));
+    }
+}
+
+#[cfg(test)]
+mod source_walk_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use tempfile::TempDir;
+
+    fn abs_dir(path: &Path) -> AbsPath {
+        AbsPath::new(path.to_path_buf()).expect("absolute path")
+    }
+
+    fn rel(name: &str) -> RelPath {
+        RelPath::new(std::path::PathBuf::from(name)).expect("relative path")
+    }
+
+    #[test]
+    fn walk_includes_regular_files_with_attributes_stripped() {
+        let temp = TempDir::new().expect("temp dir");
+        std::fs::write(temp.path().join("config.toml.j2.age"), b"content")
+            .expect("write source file");
+
+        let state = SourceState::read_with_matcher(abs_dir(temp.path()), None).expect("read state");
+
+        let entry = state.get(&rel("config.toml")).expect("target entry");
+        match entry {
+            SourceEntry::File {
+                source_path,
+                target_path,
+                attributes,
+            } => {
+                assert_eq!(
+                    source_path.to_rel_path().as_path(),
+                    Path::new("config.toml.j2.age")
+                );
+                assert_eq!(target_path, &rel("config.toml"));
+                assert!(attributes.is_template);
+                assert!(attributes.is_encrypted);
+            }
+            other => panic!("expected file entry, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn walk_includes_directories_without_stripping_extensions() {
+        let temp = TempDir::new().expect("temp dir");
+        let dir = temp.path().join("dir.j2");
+        std::fs::create_dir_all(&dir).expect("create directory");
+        std::fs::write(dir.join("nested.txt"), b"inside").expect("write nested file");
+
+        let state = SourceState::read_with_matcher(abs_dir(temp.path()), None).expect("read state");
+
+        let dir_entry = state.get(&rel("dir.j2")).expect("directory entry");
+        match dir_entry {
+            SourceEntry::Directory {
+                source_path,
+                target_path,
+                attributes,
+            } => {
+                assert_eq!(source_path.to_rel_path().as_path(), Path::new("dir.j2"));
+                assert_eq!(target_path, &rel("dir.j2"));
+                assert!(!attributes.is_template);
+                assert!(!attributes.is_encrypted);
+                #[cfg(unix)]
+                assert!(attributes.mode().is_some());
+            }
+            other => panic!("expected directory entry, got {other:?}"),
+        }
+
+        let nested = state.get(&rel("dir.j2/nested.txt")).expect("nested entry");
+        assert!(matches!(nested, SourceEntry::File { .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn walk_includes_symlinks_without_following_them() {
+        let temp = TempDir::new().expect("temp dir");
+        std::os::unix::fs::symlink("missing-target", temp.path().join("dangling"))
+            .expect("create dangling symlink");
+        std::os::unix::fs::symlink("/etc/hosts", temp.path().join("link.j2"))
+            .expect("create symlink");
+
+        let state = SourceState::read_with_matcher(abs_dir(temp.path()), None).expect("read state");
+
+        let dangling = state.get(&rel("dangling")).expect("dangling entry");
+        match dangling {
+            SourceEntry::Symlink {
+                target_path,
+                link_target,
+                ..
+            } => {
+                assert_eq!(target_path, &rel("dangling"));
+                assert_eq!(link_target, Path::new("missing-target"));
+            }
+            other => panic!("expected symlink entry, got {other:?}"),
+        }
+
+        // Symlink names are not parsed for template/encryption markers.
+        let link = state.get(&rel("link.j2")).expect("link entry");
+        match link {
+            SourceEntry::Symlink { link_target, .. } => {
+                assert_eq!(link_target, Path::new("/etc/hosts"));
+            }
+            other => panic!("expected symlink entry, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn walk_propagates_directory_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().expect("temp dir");
+        let dir = temp.path().join("perm.d");
+        std::fs::create_dir(&dir).expect("create directory");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750))
+            .expect("set directory mode");
+
+        let state = SourceState::read_with_matcher(abs_dir(temp.path()), None).expect("read state");
+        let entry = state.get(&rel("perm.d")).expect("directory entry");
+        let mode = entry
+            .attributes()
+            .and_then(FileAttributes::mode)
+            .expect("mode");
+        assert_eq!(mode & 0o777, 0o750);
+    }
+
+    #[test]
+    fn walk_applies_ignore_matcher_with_directory_flag() {
+        let temp = TempDir::new().expect("temp dir");
+        std::fs::create_dir(temp.path().join("ignored_dir")).expect("create ignored dir");
+        std::fs::write(temp.path().join("ignored_dir/inside.txt"), b"x").expect("write inside");
+        std::fs::write(temp.path().join("ignored.log"), b"x").expect("write ignored file");
+        std::fs::write(temp.path().join("kept.txt"), b"x").expect("write kept file");
+
+        let config_temp = TempDir::new().expect("config temp dir");
+        let guisu_dir = config_temp.path().join(".guisu");
+        std::fs::create_dir_all(&guisu_dir).expect("create .guisu");
+        std::fs::write(
+            guisu_dir.join("ignores.toml"),
+            "global = [\"ignored.log\", \"ignored_dir/\"]\n",
+        )
+        .expect("write ignores");
+
+        let matcher = guisu_config::IgnoreMatcher::from_ignores_toml(config_temp.path())
+            .expect("build matcher");
+        let state = SourceState::read_with_matcher(abs_dir(temp.path()), Some(&matcher))
+            .expect("read state");
+
+        assert!(state.get(&rel("ignored.log")).is_none());
+        assert!(state.get(&rel("ignored_dir")).is_none());
+        assert!(state.get(&rel("ignored_dir/inside.txt")).is_none());
+        assert!(state.get(&rel("kept.txt")).is_some());
     }
 }
 

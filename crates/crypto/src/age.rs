@@ -11,11 +11,19 @@
 use crate::identity::Identity;
 use crate::{Error, Recipient, Result};
 use std::io::{Read, Write};
+use std::ops::Range;
 use std::sync::LazyLock;
 use tracing::warn;
 
 /// Prefix for inline encrypted values: "age:"
 const INLINE_PREFIX: &str = "age:";
+
+/// Minimum base64 payload length accepted as plausible inline ciphertext.
+///
+/// Real `encrypt_inline` output is considerably longer than this; the bound
+/// keeps ordinary prose such as `age:short` from being mistaken for an
+/// encrypted value.
+const MIN_INLINE_PAYLOAD_LEN: usize = 64;
 
 /// Cached regex pattern for matching inline encrypted values.
 #[expect(
@@ -31,6 +39,197 @@ static INLINE_PATTERN: LazyLock<regex::Regex> = LazyLock::new(|| {
     ))
     .expect("Failed to compile inline encryption pattern")
 });
+
+/// Whether `byte` could be part of a base64 payload immediately before a
+/// candidate inline value.
+fn is_base64_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/'
+}
+
+/// Check that an inline candidate starts at a word-ish boundary.
+///
+/// A preceding ASCII alphanumeric, `+`, or `/` means the `age:` fragment is
+/// part of a longer word or base64 blob (for example `image:` or
+/// `message:`), not an inline encrypted value. Two genuinely adjacent
+/// ciphertexts are allowed because the second starts exactly where the first
+/// ends.
+fn has_valid_inline_boundary(content: &str, start: usize, previous_end: Option<usize>) -> bool {
+    if start == 0 || previous_end == Some(start) {
+        return true;
+    }
+
+    content
+        .get(..start)
+        .and_then(|before| before.as_bytes().last())
+        .is_some_and(|previous| !is_base64_word_byte(*previous))
+}
+
+/// Trim a partially consumed `age:` prefix from the end of a greedy match.
+///
+/// The regex character class includes the letters of the next `age:` prefix,
+/// so adjacent ciphertexts can greedily pull in `age`, `ag`, or `a` from the
+/// following value.
+fn trim_trailing_prefix_overlap(content: &str, matched: &str, end: usize) -> usize {
+    let Some(rest) = content.get(end..) else {
+        return end;
+    };
+
+    if matched.ends_with("age") && rest.starts_with(':') {
+        return end.checked_sub(3).unwrap_or(end);
+    }
+    if matched.ends_with("ag") && rest.starts_with("e:") {
+        return end.checked_sub(2).unwrap_or(end);
+    }
+    if matched.ends_with('a') && rest.starts_with("ge:") {
+        return end.checked_sub(1).unwrap_or(end);
+    }
+
+    end
+}
+
+/// Whether a matched string looks like actual inline ciphertext.
+///
+/// The regex already guarantees the base64 alphabet and trailing padding, so
+/// this only rejects implausibly short payloads and excessive `=` padding.
+fn is_plausible_inline_value(matched: &str) -> bool {
+    let Some(payload) = matched.strip_prefix(INLINE_PREFIX) else {
+        return false;
+    };
+
+    if payload.len() < MIN_INLINE_PAYLOAD_LEN {
+        return false;
+    }
+
+    payload
+        .bytes()
+        .rev()
+        .take_while(|byte| *byte == b'=')
+        .count()
+        <= 2
+}
+
+/// Find the next plausible inline encrypted value at or after `search_from`.
+fn find_next_inline_match(
+    content: &str,
+    search_from: usize,
+    previous_end: Option<usize>,
+) -> Option<Range<usize>> {
+    let mut position = search_from;
+
+    while position < content.len() {
+        let matched = INLINE_PATTERN.find_at(content, position)?;
+        let start = matched.start();
+        let end = trim_trailing_prefix_overlap(content, matched.as_str(), matched.end());
+
+        if has_valid_inline_boundary(content, start, previous_end)
+            && content
+                .get(start..end)
+                .is_some_and(is_plausible_inline_value)
+        {
+            return Some(start..end);
+        }
+
+        // The regex starts at the ASCII `age:` prefix, so moving one byte
+        // forward always lands on a UTF-8 boundary.
+        position = start.checked_add(1)?;
+    }
+
+    None
+}
+
+/// Return byte ranges of all inline encrypted values in `content`.
+///
+/// The ranges point at the complete `age:base64...` tokens, using the same
+/// detection rules as [`decrypt_file_content`] and [`encrypt_file_content`]:
+/// a candidate must not be preceded by an ASCII alphanumeric, `+`, or `/`,
+/// and its payload must be long enough to be real ciphertext.
+///
+/// # Examples
+///
+/// ```no_run
+/// use guisu_crypto::{encrypt_inline, inline_encrypted_ranges, Identity};
+///
+/// let identity = Identity::generate();
+/// let value = encrypt_inline("secret", &[identity.to_public()]).unwrap();
+/// let content = format!("password = {value}");
+///
+/// let ranges = inline_encrypted_ranges(&content);
+/// assert_eq!(ranges.len(), 1);
+/// ```
+#[must_use]
+pub fn inline_encrypted_ranges(content: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut search_from = 0;
+    let mut previous_end = None;
+
+    while let Some(range) = find_next_inline_match(content, search_from, previous_end) {
+        search_from = range.end;
+        previous_end = Some(range.end);
+        ranges.push(range);
+    }
+
+    ranges
+}
+
+/// Return whether `content` contains at least one inline encrypted value.
+///
+/// This uses the same detection rules as [`inline_encrypted_ranges`], so
+/// ordinary text such as `image:foo`, `message: secret`, or `age:short` is not
+/// treated as ciphertext.
+///
+/// # Examples
+///
+/// ```no_run
+/// use guisu_crypto::{encrypt_inline, has_inline_encrypted_values, Identity};
+///
+/// let identity = Identity::generate();
+/// let value = encrypt_inline("secret", &[identity.to_public()]).unwrap();
+///
+/// assert!(has_inline_encrypted_values(&format!("token = {value}")));
+/// assert!(!has_inline_encrypted_values("image:foo age:short"));
+/// ```
+#[must_use]
+pub fn has_inline_encrypted_values(content: &str) -> bool {
+    find_next_inline_match(content, 0, None).is_some()
+}
+
+/// Rewrite each inline value in `content` using `rewrite`.
+fn rewrite_inline_values<F>(
+    content: &str,
+    ranges: &[Range<usize>],
+    mut rewrite: F,
+) -> Result<String>
+where
+    F: FnMut(&str, &Range<usize>) -> Result<String>,
+{
+    let mut result = String::with_capacity(content.len());
+    let mut position = 0;
+
+    for range in ranges {
+        let before = content.get(position..range.start).ok_or_else(|| {
+            Error::age(format!(
+                "Invalid inline value bounds at bytes {}..{}",
+                range.start, range.end
+            ))
+        })?;
+        let ciphertext = content.get(range.clone()).ok_or_else(|| {
+            Error::age(format!(
+                "Invalid inline value bounds at bytes {}..{}",
+                range.start, range.end
+            ))
+        })?;
+
+        result.push_str(before);
+        result.push_str(&rewrite(ciphertext, range)?);
+        position = range.end;
+    }
+
+    let tail = content
+        .get(position..)
+        .ok_or_else(|| Error::age("Invalid inline rewrite position"))?;
+    result.push_str(tail);
+    Ok(result)
+}
 
 /// Helper to convert recipients to age trait objects
 #[inline]
@@ -405,10 +604,11 @@ pub fn decrypt_inline(ciphertext: &str, identities: &[Identity]) -> Result<Strin
 
 /// Decrypt all inline encrypted values in file content (SOPS-like workflow).
 ///
-/// Scans the input text for all inline encrypted values (matching the pattern
-/// `age:base64...`) and decrypts them in place. This enables a SOPS-like workflow
-/// where only sensitive values within a configuration file are encrypted, while
-/// the overall structure remains readable.
+/// Scans the input text for plausible inline encrypted values (matching
+/// `age:base64...` at a valid boundary) and decrypts them in place. This
+/// enables a SOPS-like workflow where only sensitive values within a
+/// configuration file are encrypted, while the overall structure remains
+/// readable.
 ///
 /// Values that fail to decrypt are left unchanged and a warning is logged.
 ///
@@ -425,11 +625,13 @@ pub fn decrypt_inline(ciphertext: &str, identities: &[Identity]) -> Result<Strin
 /// # Returns
 ///
 /// The file content with all successfully decrypted inline values replaced
-/// with their plaintext equivalents.
+/// with their plaintext equivalents. Content without inline values is
+/// returned unchanged, even when `identities` is empty.
 ///
 /// # Errors
 ///
-/// - Returns [`Error::NoIdentity`] if the identities slice is empty
+/// - Returns [`Error::NoIdentity`] if `content` contains inline values and the
+///   identities slice is empty
 ///
 /// Note: Individual decryption failures for specific values do not cause
 /// this function to error; instead, failed values are left encrypted and
@@ -450,48 +652,85 @@ pub fn decrypt_inline(ciphertext: &str, identities: &[Identity]) -> Result<Strin
 /// assert!(decrypted_config.contains("my_secret"));
 /// ```
 pub fn decrypt_file_content(content: &str, identities: &[Identity]) -> Result<String> {
+    let ranges = inline_encrypted_ranges(content);
+    if ranges.is_empty() {
+        return Ok(content.to_owned());
+    }
     if identities.is_empty() {
         return Err(Error::NoIdentity);
     }
 
-    let mut result = String::with_capacity(content.len());
-    let mut pos = 0;
-
-    while let Some(mat) = INLINE_PATTERN.find_at(content, pos) {
-        result.push_str(&content[pos..mat.start()]);
-
-        // Handle edge case where greedy pattern matches "age" from next "age:" prefix
-        // Check if match ends with "age", "ag", or "a" followed by completion of "age:"
-        let mut matched_str = mat.as_str();
-        let mut next_pos = mat.end();
-
-        // Bounds check before accessing content[mat.end()..]
-        if mat.end() < content.len() {
-            if matched_str.ends_with("age") && content[mat.end()..].starts_with(':') {
-                matched_str = &matched_str[..matched_str.len() - 3];
-                next_pos = mat.end() - 3;
-            } else if matched_str.ends_with("ag") && content[mat.end()..].starts_with("e:") {
-                matched_str = &matched_str[..matched_str.len() - 2];
-                next_pos = mat.end() - 2;
-            } else if matched_str.ends_with('a') && content[mat.end()..].starts_with("ge:") {
-                matched_str = &matched_str[..matched_str.len() - 1];
-                next_pos = mat.end() - 1;
-            }
-        }
-
-        match decrypt_inline(matched_str, identities) {
-            Ok(decrypted) => result.push_str(&decrypted),
+    rewrite_inline_values(content, &ranges, |ciphertext, range| {
+        match decrypt_inline(ciphertext, identities) {
+            Ok(decrypted) => Ok(decrypted),
             Err(e) => {
-                warn!("Failed to decrypt value at position {}: {}", mat.start(), e);
-                result.push_str(matched_str);
+                warn!(
+                    "Failed to decrypt value at position {}..{}: {}",
+                    range.start, range.end, e
+                );
+                Ok(ciphertext.to_owned())
             }
         }
+    })
+}
 
-        pos = next_pos;
+/// Strictly decrypt all inline encrypted values in file content.
+///
+/// Like [`decrypt_file_content`], but every detected inline value must
+/// decrypt successfully. This is the appropriate entry point when callers
+/// must never silently pass ciphertext through as if it were plaintext.
+///
+/// Content without inline encrypted values is returned unchanged, even when
+/// `identities` is empty.
+///
+/// # Arguments
+///
+/// * `content` - The file content containing zero or more inline encrypted values
+/// * `identities` - One or more identities to use for decryption
+///
+/// # Returns
+///
+/// The file content with every inline value replaced by its plaintext.
+///
+/// # Errors
+///
+/// - Returns [`Error::NoIdentity`] if `content` contains inline values and the
+///   identities slice is empty
+/// - Returns an error with the failing range and underlying cause if any
+///   inline value cannot be decrypted
+///
+/// # Examples
+///
+/// ```no_run
+/// use guisu_crypto::{
+///     decrypt_file_content_strict, encrypt_inline, Identity,
+/// };
+///
+/// let identity = Identity::generate();
+/// let encrypted_pw = encrypt_inline("my_secret", &[identity.to_public()]).unwrap();
+/// let config = format!("database_password = {encrypted_pw}");
+///
+/// let decrypted = decrypt_file_content_strict(&config, &[identity]).unwrap();
+/// assert!(decrypted.contains("my_secret"));
+/// ```
+pub fn decrypt_file_content_strict(content: &str, identities: &[Identity]) -> Result<String> {
+    let ranges = inline_encrypted_ranges(content);
+    if ranges.is_empty() {
+        return Ok(content.to_owned());
+    }
+    if identities.is_empty() {
+        return Err(Error::NoIdentity);
     }
 
-    result.push_str(&content[pos..]);
-    Ok(result)
+    rewrite_inline_values(content, &ranges, |ciphertext, range| {
+        decrypt_inline(ciphertext, identities).map_err(|error| {
+            Error::age(format!(
+                "Failed to decrypt inline value at bytes {}..{}",
+                range.start, range.end
+            ))
+            .with_source(error)
+        })
+    })
 }
 
 /// Re-encrypt all inline encrypted values with new recipients (key rotation).
@@ -563,55 +802,27 @@ pub fn encrypt_file_content(
         return Err(Error::NoIdentity);
     }
 
-    let mut result = String::with_capacity(content.len());
-    let mut pos = 0;
-
-    while let Some(mat) = INLINE_PATTERN.find_at(content, pos) {
-        result.push_str(&content[pos..mat.start()]);
-
-        // Handle edge case where greedy pattern matches "age" from next "age:" prefix
-        let mut matched_str = mat.as_str();
-        let mut next_pos = mat.end();
-
-        // Bounds check before accessing content[mat.end()..]
-        if mat.end() < content.len() {
-            if matched_str.ends_with("age") && content[mat.end()..].starts_with(':') {
-                matched_str = &matched_str[..matched_str.len() - 3];
-                next_pos = mat.end() - 3;
-            } else if matched_str.ends_with("ag") && content[mat.end()..].starts_with("e:") {
-                matched_str = &matched_str[..matched_str.len() - 2];
-                next_pos = mat.end() - 2;
-            } else if matched_str.ends_with('a') && content[mat.end()..].starts_with("ge:") {
-                matched_str = &matched_str[..matched_str.len() - 1];
-                next_pos = mat.end() - 1;
-            }
-        }
-
-        match decrypt_inline(matched_str, old_identities) {
-            Ok(plaintext) => match encrypt_inline(&plaintext, new_recipients) {
-                Ok(new_ciphertext) => result.push_str(&new_ciphertext),
-                Err(e) => {
-                    return Err(Error::age(format!(
-                        "Failed to re-encrypt inline value at position {}",
-                        mat.start()
-                    ))
-                    .with_source(e));
-                }
-            },
-            Err(e) => {
-                return Err(Error::age(format!(
-                    "Failed to decrypt inline value at position {} during re-encryption",
-                    mat.start()
-                ))
-                .with_source(e));
-            }
-        }
-
-        pos = next_pos;
+    let ranges = inline_encrypted_ranges(content);
+    if ranges.is_empty() {
+        return Ok(content.to_owned());
     }
 
-    result.push_str(&content[pos..]);
-    Ok(result)
+    rewrite_inline_values(content, &ranges, |ciphertext, range| {
+        let plaintext = decrypt_inline(ciphertext, old_identities).map_err(|error| {
+            Error::age(format!(
+                "Failed to decrypt inline value at bytes {}..{} during re-encryption",
+                range.start, range.end
+            ))
+            .with_source(error)
+        })?;
+        encrypt_inline(&plaintext, new_recipients).map_err(|error| {
+            Error::age(format!(
+                "Failed to re-encrypt inline value at bytes {}..{}",
+                range.start, range.end
+            ))
+            .with_source(error)
+        })
+    })
 }
 #[cfg(test)]
 mod tests {
@@ -875,11 +1086,137 @@ mod tests {
 
     #[test]
     fn test_decrypt_file_content_no_identity() {
-        let content = "some content";
-        let result = decrypt_file_content(content, &[]);
+        let identity = test_identity();
+        let recipient = identity.to_public();
+        let encrypted = encrypt_inline("secret", &[recipient]).unwrap();
+        let content = format!("password = {encrypted}");
 
+        let result = decrypt_file_content(&content, &[]);
         assert!(result.is_err());
         assert!(matches!(result.unwrap_err(), Error::NoIdentity));
+
+        // Plain text without inline values needs no identity.
+        let plain = "some content";
+        assert_eq!(
+            decrypt_file_content(plain, &[]).expect("plain text should pass through"),
+            plain
+        );
+    }
+
+    #[test]
+    fn inline_detection_ignores_words_and_short_prose() {
+        for content in [
+            "image:foo",
+            "message: secret",
+            "page:baz",
+            "age:short",
+            "xage:YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOQ==",
+        ] {
+            assert!(
+                !has_inline_encrypted_values(content),
+                "should not treat as ciphertext: {content}"
+            );
+            assert!(
+                inline_encrypted_ranges(content).is_empty(),
+                "should not return ranges for: {content}"
+            );
+            assert_eq!(
+                decrypt_file_content(content, &[]).expect("plain text should pass through"),
+                content
+            );
+            assert_eq!(
+                decrypt_file_content_strict(content, &[]).expect("plain text should pass through"),
+                content
+            );
+        }
+    }
+
+    #[test]
+    fn inline_detection_finds_real_ciphertext() {
+        let identity = test_identity();
+        let encrypted = encrypt_inline("secret", &[identity.to_public()]).unwrap();
+
+        assert!(has_inline_encrypted_values(&encrypted));
+        let content = format!("image:foo\npassword = {encrypted}\nage:short");
+        let ranges = inline_encrypted_ranges(&content);
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(
+            content.get(ranges[0].clone()),
+            Some(encrypted.as_str()),
+            "range should point at the real inline value"
+        );
+    }
+
+    #[test]
+    fn strict_decrypt_file_content_roundtrip_and_errors() {
+        let identity = test_identity();
+        let wrong_identity = test_identity();
+        let recipient = identity.to_public();
+        let encrypted = encrypt_inline("secret-value", &[recipient]).unwrap();
+        let content = format!("before\nvalue = {encrypted}\nafter");
+
+        let decrypted = decrypt_file_content_strict(&content, &[identity])
+            .expect("strict decrypt should succeed");
+        assert_eq!(decrypted, "before\nvalue = secret-value\nafter");
+
+        let err = decrypt_file_content_strict(&content, &[wrong_identity])
+            .expect_err("wrong identity should fail");
+        assert!(
+            err.to_string().contains("Failed to decrypt inline value"),
+            "unexpected error: {err}"
+        );
+
+        let err = decrypt_file_content_strict(&content, &[]).expect_err("no identity should fail");
+        assert!(matches!(err, Error::NoIdentity));
+    }
+
+    #[test]
+    fn strict_decrypt_file_content_allows_plain_text_without_identity() {
+        let content = "image:foo\nmessage: secret\nage:short";
+        assert_eq!(
+            decrypt_file_content_strict(content, &[]).expect("plain text should pass through"),
+            content
+        );
+    }
+
+    #[test]
+    fn lenient_decrypt_file_content_leaves_wrong_key_ciphertext_intact() {
+        let identity = test_identity();
+        let wrong_identity = test_identity();
+        let encrypted = encrypt_inline("secret", &[identity.to_public()]).unwrap();
+        let content = format!("value = {encrypted}");
+
+        let result =
+            decrypt_file_content(&content, &[wrong_identity]).expect("lenient should not fail");
+        assert_eq!(result, content);
+        assert!(!result.contains("secret"));
+    }
+
+    #[test]
+    fn encrypt_file_content_ignores_word_prefixes_during_rotation() {
+        let old_identity = test_identity();
+        let new_identity = test_identity();
+        let encrypted = encrypt_inline("secret", &[old_identity.to_public()]).unwrap();
+        let content = format!("image:foo\nmessage: secret\nvalue = {encrypted}");
+
+        let rotated = encrypt_file_content(&content, &[old_identity], &[new_identity.to_public()])
+            .expect("rotation should ignore ordinary age-looking words");
+        assert!(rotated.contains("image:foo"));
+        assert!(rotated.contains("message: secret"));
+        let decrypted =
+            decrypt_file_content(&rotated, &[new_identity]).expect("rotated value should decrypt");
+        assert!(decrypted.contains("value = secret"));
+    }
+
+    #[test]
+    fn encrypt_file_content_succeeds_on_text_with_only_word_prefixes() {
+        let old_identity = test_identity();
+        let new_identity = test_identity();
+        let content = "image:foo\nmessage: secret\nage:short";
+
+        let rotated = encrypt_file_content(content, &[old_identity], &[new_identity.to_public()])
+            .expect("no inline values should be a no-op");
+        assert_eq!(rotated, content);
     }
 
     #[test]

@@ -50,6 +50,18 @@ pub fn read_destination(dest_path: &AbsPath) -> Result<Option<Vec<u8>>> {
     }
 }
 
+/// Read symlink metadata, mapping "not found" to `None`.
+fn destination_metadata(dest_path: &AbsPath) -> Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(dest_path.as_path()) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(crate::Error::Metadata {
+            path: dest_path.as_path().to_path_buf(),
+            source,
+        }),
+    }
+}
+
 /// Compare one `TargetEntry` against the destination path on disk.
 ///
 /// Returns `Match` if the entry would be a no-op for `apply`; any other
@@ -65,7 +77,12 @@ pub fn matches_dest(
     identities: &[guisu_crypto::Identity],
     fail_on_decrypt_error: bool,
 ) -> Result<MatchResult> {
-    let content = read_destination(dest_path)?;
+    // Only regular files are compared by content; directories and symlinks
+    // are inspected via metadata. Reading a directory as a file would fail.
+    let content = match entry {
+        TargetEntry::File { .. } => read_destination(dest_path)?,
+        TargetEntry::Directory { .. } | TargetEntry::Symlink { .. } => None,
+    };
     matches_dest_content(
         entry,
         dest_path,
@@ -78,11 +95,14 @@ pub fn matches_dest(
 /// Compare one `TargetEntry` against destination content that has already
 /// been read.
 ///
-/// `content` is `None` when the destination does not exist.
+/// `content` is the pre-read destination content for [`TargetEntry::File`]
+/// entries, and `None` when the destination file does not exist. Directory
+/// and symlink entries are compared from metadata on disk, so their
+/// `content` argument is ignored and should be `None`.
 ///
 /// # Errors
 ///
-/// Returns an error only for unexpected decrypt failures, not for the
+/// Returns an error only for unexpected I/O / decrypt failures, not for the
 /// "files differ" case (which is reported as `MatchResult::Modified`).
 #[allow(clippy::too_many_lines)]
 pub fn matches_dest_content(
@@ -140,7 +160,8 @@ pub fn matches_dest_content(
                     && let Ok(metadata) = fs::metadata(dest_path.as_path())
                 {
                     let current_mode = metadata.permissions().mode() & PERM_MASK;
-                    if current_mode != *target_mode {
+                    let target_mode_masked = *target_mode & PERM_MASK;
+                    if current_mode != target_mode_masked {
                         return Ok(MatchResult::Modified);
                     }
                 }
@@ -149,19 +170,26 @@ pub fn matches_dest_content(
             Ok(MatchResult::Match)
         }
         TargetEntry::Symlink { target, .. } => {
-            if !dest_path.as_path().exists() {
+            let Some(metadata) = destination_metadata(dest_path)? else {
                 return Ok(MatchResult::Missing);
-            }
-            if !dest_path.as_path().is_symlink() {
+            };
+            if !metadata.file_type().is_symlink() {
                 return Ok(MatchResult::Modified);
             }
-            if let Ok(existing_target) = fs::read_link(dest_path.as_path()) {
-                if existing_target != target.as_path() {
-                    return Ok(MatchResult::Modified);
-                }
-            } else {
+
+            let existing_target = fs::read_link(dest_path.as_path()).map_err(|source| {
+                crate::Error::Io(std::io::Error::new(
+                    source.kind(),
+                    format!(
+                        "Failed to read symlink {}: {source}",
+                        dest_path.as_path().display()
+                    ),
+                ))
+            })?;
+            if existing_target != target.as_path() {
                 return Ok(MatchResult::Modified);
             }
+
             Ok(MatchResult::Match)
         }
     }
@@ -170,19 +198,25 @@ pub fn matches_dest_content(
 /// Decrypt any `age:base64...` inline values in a UTF-8 text file.
 ///
 /// - If the content is not valid UTF-8, returns it unchanged (binary file).
-/// - If no `age:` prefix is present, returns the original content.
-/// - On decrypt failure, behaviour depends on `fail_on_decrypt_error`.
+/// - If the content has no inline encrypted values, returns it unchanged
+///   (this includes text such as `image:` or `message:` that merely contains
+///   the `age:` substring).
+/// - If inline values exist and no identity is available, behaviour depends
+///   on `fail_on_decrypt_error`.
+/// - Otherwise the values are decrypted; on failure, behaviour depends on
+///   `fail_on_decrypt_error`.
 ///
 /// # Errors
 ///
-/// Returns an error when `fail_on_decrypt_error` is `true` and the content
-/// could not be decrypted — either because the decryption call failed, or
-/// because no identity was available at all. Non-UTF-8 content and content
-/// without an `age:` prefix are short-circuited and never produce errors.
+/// Returns an error when `fail_on_decrypt_error` is `true` and inline
+/// encrypted values could not be decrypted — either because the decryption
+/// call failed, or because no identity was available at all. Non-UTF-8
+/// content and content without inline encrypted values are short-circuited
+/// and never produce errors.
 ///
 /// An empty identity list is an error rather than a pass-through: writing
-/// the `age:` ciphertext into the destination would deploy a file the
-/// consuming application cannot read, while reporting success.
+/// the ciphertext into the destination would deploy a file the consuming
+/// application cannot read, while reporting success.
 pub fn decrypt_inline_age_values(
     content: &[u8],
     identities: &[guisu_crypto::Identity],
@@ -192,7 +226,7 @@ pub fn decrypt_inline_age_values(
         return Ok(content.to_vec());
     };
 
-    if !content_str.contains("age:") {
+    if !guisu_crypto::has_inline_encrypted_values(content_str) {
         return Ok(content.to_vec());
     }
 
@@ -217,18 +251,21 @@ pub fn decrypt_inline_age_values(
         });
     }
 
-    match guisu_crypto::decrypt_file_content(content_str, identities) {
-        Ok(decrypted) => Ok(decrypted.into_bytes()),
-        Err(e) => {
-            if fail_on_decrypt_error {
-                Err(guisu_core::Error::InlineDecryption {
-                    message: format!(
-                        "Failed to decrypt inline age values in file. \
-                         This usually means the wrong identity was used or the encrypted value is corrupted. \
-                         Error: {e}"
-                    ),
-                })
-            } else {
+    if fail_on_decrypt_error {
+        match guisu_crypto::decrypt_file_content_strict(content_str, identities) {
+            Ok(decrypted) => Ok(decrypted.into_bytes()),
+            Err(e) => Err(guisu_core::Error::InlineDecryption {
+                message: format!(
+                    "Failed to decrypt inline age values in file. \
+                     This usually means the wrong identity was used or the encrypted value is corrupted. \
+                     Error: {e}"
+                ),
+            }),
+        }
+    } else {
+        match guisu_crypto::decrypt_file_content(content_str, identities) {
+            Ok(decrypted) => Ok(decrypted.into_bytes()),
+            Err(e) => {
                 tracing::warn!(
                     "Failed to decrypt inline age values in file. \
                      Content will be returned with encrypted age: values intact. \
@@ -238,5 +275,160 @@ pub fn decrypt_inline_age_values(
                 Ok(content.to_vec())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use guisu_core::path::RelPath;
+    use tempfile::TempDir;
+
+    fn abs_temp(temp: &TempDir) -> AbsPath {
+        AbsPath::new(fs::canonicalize(temp.path()).expect("canonicalize temp dir"))
+            .expect("absolute path")
+    }
+
+    fn rel(name: &str) -> RelPath {
+        RelPath::new(std::path::PathBuf::from(name)).expect("relative path")
+    }
+
+    fn inline_value(identity: &guisu_crypto::Identity) -> String {
+        guisu_crypto::encrypt_inline("s3cret", &[identity.to_public()])
+            .expect("encryption should succeed")
+    }
+
+    #[test]
+    fn strict_decrypt_rejects_wrong_identity() {
+        let identity = guisu_crypto::Identity::generate();
+        let wrong = guisu_crypto::Identity::generate();
+        let encrypted = inline_value(&identity);
+        let content = format!("password: {encrypted}\n");
+
+        let result = decrypt_inline_age_values(content.as_bytes(), &[wrong], true);
+
+        match result {
+            Err(guisu_core::Error::InlineDecryption { message }) => {
+                assert!(
+                    message.contains("Failed to decrypt inline age values"),
+                    "unexpected message: {message}"
+                );
+            }
+            Err(other) => panic!("expected InlineDecryption, got {other}"),
+            Ok(_) => panic!("expected strict decryption to fail with the wrong identity"),
+        }
+    }
+
+    #[test]
+    fn lenient_decrypt_preserves_ciphertext_on_wrong_identity() {
+        let identity = guisu_crypto::Identity::generate();
+        let wrong = guisu_crypto::Identity::generate();
+        let encrypted = inline_value(&identity);
+        let content = format!("password: {encrypted}\n");
+
+        let result =
+            decrypt_inline_age_values(content.as_bytes(), &[wrong], false).expect("lenient");
+
+        assert_eq!(result.as_slice(), content.as_bytes());
+    }
+
+    #[test]
+    fn text_that_only_contains_age_substring_is_unchanged() {
+        let content = b"image:foo\n";
+
+        let result = decrypt_inline_age_values(content, &[], true).expect("not encrypted");
+
+        assert_eq!(result, content);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_match_checks_type_and_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().expect("temp dir");
+        let root = abs_temp(&temp);
+        let path = root.join(&rel("managed"));
+        fs::create_dir(path.as_path()).expect("create dir");
+        fs::set_permissions(path.as_path(), fs::Permissions::from_mode(0o750))
+            .expect("set permissions");
+
+        // Raw target mode carries S_IFDIR; comparison must mask to permission bits.
+        let matching = TargetEntry::Directory {
+            path: rel("managed"),
+            mode: Some(0o040_750),
+        };
+        assert_eq!(
+            matches_dest(&matching, &path, &[], true).expect("compare"),
+            MatchResult::Match
+        );
+
+        let wrong_mode = TargetEntry::Directory {
+            path: rel("managed"),
+            mode: Some(0o040_700),
+        };
+        assert_eq!(
+            matches_dest(&wrong_mode, &path, &[], true).expect("compare"),
+            MatchResult::Modified
+        );
+
+        let missing_path = root.join(&rel("absent"));
+        assert_eq!(
+            matches_dest(&matching, &missing_path, &[], true).expect("compare"),
+            MatchResult::Missing
+        );
+
+        fs::write(root.join(&rel("regular")).as_path(), b"x").expect("write file");
+        let regular_path = root.join(&rel("regular"));
+        assert_eq!(
+            matches_dest(&matching, &regular_path, &[], true).expect("compare"),
+            MatchResult::Modified
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_match_handles_dangling_targets() {
+        let temp = TempDir::new().expect("temp dir");
+        let root = abs_temp(&temp);
+        let path = root.join(&rel("link"));
+        std::os::unix::fs::symlink("does-not-exist", path.as_path()).expect("create symlink");
+
+        let matching = TargetEntry::Symlink {
+            path: rel("link"),
+            target: std::path::PathBuf::from("does-not-exist"),
+        };
+        assert_eq!(
+            matches_dest(&matching, &path, &[], true).expect("compare"),
+            MatchResult::Match
+        );
+
+        let other = TargetEntry::Symlink {
+            path: rel("link"),
+            target: std::path::PathBuf::from("elsewhere"),
+        };
+        assert_eq!(
+            matches_dest(&other, &path, &[], true).expect("compare"),
+            MatchResult::Modified
+        );
+
+        let missing = TargetEntry::Symlink {
+            path: rel("absent"),
+            target: std::path::PathBuf::from("anything"),
+        };
+        let missing_path = root.join(&rel("absent"));
+        assert_eq!(
+            matches_dest(&missing, &missing_path, &[], true).expect("compare"),
+            MatchResult::Missing
+        );
+
+        fs::write(root.join(&rel("regular")).as_path(), b"x").expect("write file");
+        let regular_path = root.join(&rel("regular"));
+        assert_eq!(
+            matches_dest(&matching, &regular_path, &[], true).expect("compare"),
+            MatchResult::Modified
+        );
     }
 }

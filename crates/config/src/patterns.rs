@@ -40,15 +40,53 @@ impl IgnoreMatcher {
         let config = IgnoresConfig::load(source_dir)
             .map_err(|e| crate::Error::Io(std::io::Error::other(e.to_string())))?;
         let platform = CURRENT_PLATFORM.os.as_str();
+        let selected_platform =
+            select_platform_patterns(&config.darwin, &config.linux, &config.windows, platform);
+        Self::from_pattern_lists(source_dir, &config.global, selected_platform)
+    }
 
-        // Collect platform-specific patterns without cloning
-        let platform_patterns: &[String] = match platform {
-            "darwin" => &config.darwin,
-            "linux" => &config.linux,
-            "windows" => &config.windows,
-            _ => &[],
-        };
+    /// Create from both the `[ignore]` config table and `.guisu/ignores.toml`
+    ///
+    /// Loads `.guisu/ignores.toml` so malformed files still error, then
+    /// combines its rules with `config.ignore` for the current platform.
+    /// Patterns from `config.ignore` come first, followed by any missing
+    /// `ignores.toml` patterns; duplicates are skipped because
+    /// [`crate::Config::load_with_variables`] already merges `ignores.toml` into
+    /// `config.ignore`.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if either ignore source cannot be loaded or a pattern
+    /// is invalid.
+    pub fn from_config(source_dir: &Path, config: &crate::Config) -> Result<Self> {
+        let ignores_config = IgnoresConfig::load(source_dir)?;
+        let platform = CURRENT_PLATFORM.os.as_str();
 
+        let global = merge_patterns(&config.ignore.global, &ignores_config.global);
+
+        let config_platform = select_platform_patterns(
+            &config.ignore.darwin,
+            &config.ignore.linux,
+            &config.ignore.windows,
+            platform,
+        );
+        let toml_platform = select_platform_patterns(
+            &ignores_config.darwin,
+            &ignores_config.linux,
+            &ignores_config.windows,
+            platform,
+        );
+        let platform_rules = merge_patterns(config_platform, toml_platform);
+
+        Self::from_pattern_lists(source_dir, &global, &platform_rules)
+    }
+
+    /// Compile global and current-platform pattern lists into a matcher
+    fn from_pattern_lists(
+        source_dir: &Path,
+        global_patterns: &[String],
+        platform_patterns: &[String],
+    ) -> Result<Self> {
         // Build gitignore matcher using ignore crate
         let mut builder = GitignoreBuilder::new(source_dir);
 
@@ -111,7 +149,7 @@ impl IgnoreMatcher {
         };
 
         // Process global patterns first
-        for pattern in &config.global {
+        for pattern in global_patterns {
             add_pattern(pattern)?;
         }
 
@@ -178,10 +216,35 @@ impl IgnoreMatcher {
     }
 }
 
+fn select_platform_patterns<'a>(
+    darwin: &'a [String],
+    linux: &'a [String],
+    windows: &'a [String],
+    platform: &str,
+) -> &'a [String] {
+    match platform {
+        "darwin" => darwin,
+        "linux" => linux,
+        "windows" => windows,
+        _ => &[],
+    }
+}
+
+fn merge_patterns(base: &[String], extra: &[String]) -> Vec<String> {
+    let mut merged = Vec::with_capacity(base.len().saturating_add(extra.len()));
+    for pattern in base.iter().chain(extra) {
+        if !merged.contains(pattern) {
+            merged.push(pattern.clone());
+        }
+    }
+    merged
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+    use crate::Config;
     use std::fs;
     use tempfile::TempDir;
 
@@ -395,5 +458,117 @@ global = [".config/*", "!.config/atuin/", ".config/atuin/secret"]
         assert!(matcher.is_ignored(Path::new("DankMaterialShell/config"), false));
         assert!(matcher.is_ignored(Path::new(".config/DankMaterialShell"), true));
         assert!(matcher.is_ignored(Path::new(".config/DankMaterialShell/theme.json"), false));
+    }
+
+    #[test]
+    fn test_from_config_ignore_table_alone() {
+        let temp = TempDir::new().unwrap();
+        let mut config = Config::default();
+        config.ignore.global = vec!["*.cfg".to_owned()];
+
+        let matcher = IgnoreMatcher::from_config(temp.path(), &config).unwrap();
+
+        assert!(matcher.is_ignored(Path::new("settings.cfg"), false));
+        assert!(!matcher.is_ignored(Path::new("settings.toml"), false));
+    }
+
+    #[test]
+    fn test_from_config_ignores_toml_alone() {
+        let temp = TempDir::new().unwrap();
+        let source_dir = create_test_ignores(&temp, r#"global = ["*.log"]"#);
+        let config = Config::default();
+
+        let matcher = IgnoreMatcher::from_config(&source_dir, &config).unwrap();
+
+        assert!(matcher.is_ignored(Path::new("app.log"), false));
+        assert!(!matcher.is_ignored(Path::new("app.txt"), false));
+    }
+
+    #[test]
+    fn test_from_config_merges_ignore_table_and_ignores_toml() {
+        let temp = TempDir::new().unwrap();
+        let source_dir = create_test_ignores(&temp, r#"global = ["*.log", "!important.log"]"#);
+        let mut config = Config::default();
+        // Simulate Config::load having already merged ignores.toml: the
+        // duplicate "*.log" must not be emitted twice, and the ignores.toml
+        // negation must still come after the config-side "*.log" rule.
+        config.ignore.global = vec!["*.cfg".to_owned(), "*.log".to_owned()];
+
+        let matcher = IgnoreMatcher::from_config(&source_dir, &config).unwrap();
+
+        assert!(matcher.is_ignored(Path::new("settings.cfg"), false));
+        assert!(matcher.is_ignored(Path::new("app.log"), false));
+        assert!(!matcher.is_ignored(Path::new("important.log"), false));
+    }
+
+    #[test]
+    fn test_from_config_negation() {
+        let temp = TempDir::new().unwrap();
+        let source_dir = create_test_ignores(&temp, r#"global = ["!keep.log"]"#);
+        let mut config = Config::default();
+        config.ignore.global = vec!["*.log".to_owned()];
+
+        let matcher = IgnoreMatcher::from_config(&source_dir, &config).unwrap();
+
+        assert!(matcher.is_ignored(Path::new("other.log"), false));
+        assert!(!matcher.is_ignored(Path::new("keep.log"), false));
+    }
+
+    #[test]
+    fn test_from_config_platform_selection() {
+        let temp = TempDir::new().unwrap();
+        let source_dir = create_test_ignores(
+            &temp,
+            r#"
+darwin = ["*.darwin-toml"]
+linux = ["*.linux-toml"]
+windows = ["*.windows-toml"]
+"#,
+        );
+        let mut config = Config::default();
+        config.ignore.darwin = vec!["*.darwin-cfg".to_owned()];
+        config.ignore.linux = vec!["*.linux-cfg".to_owned()];
+        config.ignore.windows = vec!["*.windows-cfg".to_owned()];
+
+        let platform = CURRENT_PLATFORM.os.as_str();
+        let (selected, unselected) = match platform {
+            "darwin" => ("darwin", "linux"),
+            "linux" => ("linux", "darwin"),
+            "windows" => ("windows", "linux"),
+            _ => return,
+        };
+
+        let matcher = IgnoreMatcher::from_config(&source_dir, &config).unwrap();
+
+        let selected_toml = format!("file.{selected}-toml");
+        let selected_cfg = format!("file.{selected}-cfg");
+        let unselected_toml = format!("file.{unselected}-toml");
+        let unselected_cfg = format!("file.{unselected}-cfg");
+
+        assert!(matcher.is_ignored(Path::new(&selected_toml), false));
+        assert!(matcher.is_ignored(Path::new(&selected_cfg), false));
+        assert!(!matcher.is_ignored(Path::new(&unselected_toml), false));
+        assert!(!matcher.is_ignored(Path::new(&unselected_cfg), false));
+    }
+
+    #[test]
+    fn test_from_config_invalid_ignores_toml_errors() {
+        let temp = TempDir::new().unwrap();
+        let source_dir = create_test_ignores(&temp, "invalid toml {{{");
+        let mut config = Config::default();
+        config.ignore.global = vec!["*.cfg".to_owned()];
+
+        assert!(IgnoreMatcher::from_config(&source_dir, &config).is_err());
+    }
+
+    #[test]
+    fn test_merge_patterns_preserves_order_and_skips_duplicates() {
+        let base = vec!["*.log".to_owned(), "*.tmp".to_owned(), "*.log".to_owned()];
+        let extra = vec!["*.tmp".to_owned(), "*.bak".to_owned()];
+
+        assert_eq!(
+            merge_patterns(&base, &extra),
+            vec!["*.log".to_owned(), "*.tmp".to_owned(), "*.bak".to_owned()]
+        );
     }
 }

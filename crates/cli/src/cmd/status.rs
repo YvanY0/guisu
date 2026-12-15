@@ -188,7 +188,7 @@ fn run_impl(
 
     // Create ignore matcher from .guisu/ignores.toml
     // Use dotfiles_dir as the match root so patterns match relative to the dotfiles directory
-    let ignore_matcher = guisu_config::IgnoreMatcher::from_ignores_toml(source_dir)
+    let ignore_matcher = guisu_config::IgnoreMatcher::from_config(source_dir, config)
         .context("Failed to load ignore patterns from .guisu/ignores.toml")?;
 
     // Read source state with ignore matcher from config
@@ -233,10 +233,13 @@ fn run_impl(
         None
     } else {
         let paths = crate::build_filter_paths(files, dest_abs)?;
-        // Check if any files match
-        let has_matches = source_state
-            .entries()
-            .any(|entry| paths.iter().any(|p| p == entry.target_path()));
+        // Check if any entries match, including descendants of directory arguments.
+        let has_matches = has_filter_match(
+            source_state
+                .entries()
+                .map(guisu_engine::entry::SourceEntry::target_path),
+            &paths,
+        );
 
         if !has_matches {
             println!("No matching files found.");
@@ -336,6 +339,16 @@ struct CollectParams<'a> {
     filter_paths: Option<&'a Vec<RelPath>>,
     ignore_matcher: &'a guisu_config::IgnoreMatcher,
     absolute_paths: bool,
+}
+
+/// True when any source entry path matches one of the requested filters.
+/// Filters match descendants at path-component boundaries, so a directory
+/// argument selects everything beneath it.
+fn has_filter_match<'a, I>(mut entry_paths: I, filters: &[RelPath]) -> bool
+where
+    I: Iterator<Item = &'a RelPath>,
+{
+    entry_paths.any(|path| path_matches_any_filter(path, filters))
 }
 
 /// Get file type character from source entry
@@ -1414,5 +1427,22 @@ mod tests {
         assert_eq!(cmd.files.len(), 1);
         assert!(cmd.all);
         assert!(cmd.tree);
+    }
+
+    #[test]
+    fn directory_filter_matches_descendant_entries() {
+        let entries = [
+            RelPath::new(PathBuf::from(".config/zsh/init.zsh")).expect("rel"),
+            RelPath::new(PathBuf::from(".config/zshrc")).expect("rel"),
+        ];
+
+        let dir_filter = [RelPath::new(PathBuf::from(".config/zsh")).expect("rel")];
+        assert!(has_filter_match(entries.iter(), &dir_filter));
+
+        let file_filter = [RelPath::new(PathBuf::from(".config/zsh/init.zsh")).expect("rel")];
+        assert!(has_filter_match(entries.iter(), &file_filter));
+
+        let near_miss = [RelPath::new(PathBuf::from(".config/zs")).expect("rel")];
+        assert!(!has_filter_match(entries.iter(), &near_miss));
     }
 }

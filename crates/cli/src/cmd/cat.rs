@@ -45,10 +45,10 @@ fn run_impl(source_dir: &Path, dest_dir: &Path, files: &[PathBuf], config: &Conf
     let source_abs = &paths.dotfiles_dir;
     let dest_abs = &paths.dest_dir;
 
-    // Create ignore matcher from .guisu/ignores.toml
+    // Create ignore matcher from the [ignore] config table and .guisu/ignores.toml
     // Use dotfiles_dir as the match root so patterns match relative to the dotfiles directory
-    let _ignore_matcher = guisu_config::IgnoreMatcher::from_ignores_toml(source_dir)
-        .context("Failed to load ignore patterns from .guisu/ignores.toml")?;
+    let _ignore_matcher = guisu_config::IgnoreMatcher::from_config(source_dir, config)
+        .context("Failed to load ignore patterns from [ignore] and .guisu/ignores.toml")?;
 
     // Read source state
     let source_state =

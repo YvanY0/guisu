@@ -42,8 +42,11 @@ The full list is in [Reference — Template Functions](../reference/template-fun
 | `regexMatch(string, pattern)` | Test whether a regex matches. |
 | `split(string, sep)` / `join(list, sep)` | Split / join strings. |
 | `decrypt(value)` *(filter)* | Decrypt an inline `age:base64,...` string. Used as `{{ 'value' | decrypt }}`. |
-| `encrypt(value)` *(filter)* | Encrypt a value for the configured recipients. |
 | `joinPath(parts...)` | Join path components portably. |
+
+> [!TIP]
+> **Inline encryption values**
+> Templates only decrypt pre-encrypted values. Generate them with `guisu age encrypt "secret"` and embed the result as `{{ 'age:base64,...' | decrypt }}`. The old `encrypt` filter was removed because age uses a random nonce, so rendering the same template would produce different output every time.
 
 > [!TIP]
 > **Cache expensive lookups**
@@ -86,7 +89,9 @@ missing values and leave no trace of the mistake.
 
 ## Templated configuration
 
-A `.guisu.toml.j2` is itself rendered with the same context before being parsed. This lets you vary configuration per machine without committing a per-machine file. Note: the config crate does not depend on the template crate — the CLI layer renders `.guisu.toml.j2` and caches the result (keyed by template hash) in the state DB to avoid re-rendering on every run.
+A `.guisu.toml.j2` is itself rendered before being parsed. This lets you vary configuration per machine without committing a per-machine file. Note: the config crate does not depend on the template crate — the CLI layer renders `.guisu.toml.j2` and caches the result in the state DB. The cache key covers the template content and the rendering context (system information, environment, and guisu paths), so a change to an environment variable, hostname, or source path invalidates the cached render.
+
+Config templates do **not** see user `[variables]`: those variables come from the config that has not been loaded yet. They do see `system.*`, environment lookups, and `guisu.*` path fields.
 
 ## See also
 

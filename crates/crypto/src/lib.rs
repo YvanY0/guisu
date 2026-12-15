@@ -10,8 +10,9 @@ pub mod identity;
 pub mod recipient;
 
 pub use age::{
-    decrypt, decrypt_file_content, decrypt_inline, decrypt_string, encrypt, encrypt_file_content,
-    encrypt_inline, encrypt_string,
+    decrypt, decrypt_file_content, decrypt_file_content_strict, decrypt_inline, decrypt_string,
+    encrypt, encrypt_file_content, encrypt_inline, encrypt_string, has_inline_encrypted_values,
+    inline_encrypted_ranges,
 };
 pub use identity::{Identity, IdentityFile, load_identities};
 pub use recipient::Recipient;

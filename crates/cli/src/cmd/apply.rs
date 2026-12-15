@@ -16,13 +16,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 
+use crate::backup::BackupSession;
 use crate::command::Command;
 use crate::common::RuntimeContext;
 use crate::conflict::{ConflictAction, ConflictHandler};
 use crate::stats::ApplyStats;
 use crate::ui::progress;
 use crate::utils::filter::path_matches_any_filter;
-use crate::utils::path::SourceDirExt;
+use crate::utils::path::{SourceDirExt, resolve_remove_path};
 
 // File permission constants
 const DEFAULT_SECURE_MODE: u32 = 0o600; // Default secure file mode (rw-------)
@@ -32,6 +33,10 @@ type BatchEntryData = (String, Vec<u8>, Option<u32>);
 
 /// Apply the source state to the destination
 #[derive(Debug, Clone, Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "ApplyCommand mirrors the clap CLI flags"
+)]
 pub struct ApplyCommand {
     /// Specific files to apply (all if not specified)
     #[arg(value_name = "FILES")]
@@ -48,6 +53,10 @@ pub struct ApplyCommand {
     /// Interactive mode - prompt on conflicts
     #[arg(short, long)]
     pub interactive: bool,
+
+    /// Back up existing destination paths before applying so `guisu undo` can restore them
+    #[arg(long)]
+    pub backup: bool,
 }
 
 /// Get the last written content hash for an entry from the database
@@ -94,78 +103,127 @@ pub(crate) fn load_all_variables(
     Ok(all_variables)
 }
 
+/// Verify that a canonicalized path stays within the canonical destination root.
+fn ensure_within_dest_root(
+    canonical: &Path,
+    canonical_dest_root: &Path,
+    declared: &str,
+    allow_root: bool,
+) -> Result<()> {
+    let inside = canonical
+        .strip_prefix(canonical_dest_root)
+        .is_ok_and(|relative| allow_root || !relative.as_os_str().is_empty());
+    if !inside {
+        anyhow::bail!("remove path '{declared}' escapes the destination root");
+    }
+    Ok(())
+}
+
 /// Apply the user-declared remove directives from `Metadata::remove`.
 ///
 /// Each entry in `Metadata::remove.paths` is a dest-relative path (which may
-/// start with `~` to mean the user's home). If the corresponding file or
-/// directory exists in the destination, it is removed. Missing paths are
-/// silently ignored — they are an idempotent directive, not an error.
+/// start with `~/` to mean the user's home, resolved relative to
+/// `dest_root`). If the corresponding file or directory exists in the
+/// destination, it is removed. Missing paths are silently ignored — they are
+/// an idempotent directive, not an error.
 ///
-/// Paths that escape the destination root (absolute paths, `..` segments
-/// that resolve outside of it) are rejected. This guards against a
-/// malicious or typo'd `state.toml` from deleting files outside the
-/// dest tree.
+/// Paths that escape the destination root (absolute paths, `..` segments,
+/// or symlinked parents pointing outside it) are rejected. This guards
+/// against a malicious or typo'd `state.toml` from deleting files outside
+/// the dest tree. Symlinks are unlinked directly based on their parent's
+/// containment; their target is never followed.
 fn apply_removed_paths(
     metadata: &guisu_engine::state::Metadata,
     dest_root: &AbsPath,
     system: &dyn guisu_engine::System,
     dry_run: bool,
     stats: &ApplyStats,
+    mut backup: Option<&mut BackupSession>,
 ) -> Result<()> {
-    for path_str in metadata.remove.iter() {
-        let path = crate::expand_tilde(Path::new(path_str));
+    let canonical_dest_root = fs::canonicalize(dest_root.as_path()).with_context(|| {
+        format!(
+            "Failed to resolve destination root: {}",
+            dest_root.as_path().display()
+        )
+    })?;
 
-        // Reject absolute paths and reject empty paths (which would
-        // resolve to the dest root itself and `rm -rf` it).
-        if path.is_absolute() {
-            anyhow::bail!(
-                "remove path '{}' is absolute; must be dest-relative (or start with '~')",
-                path.display()
-            );
-        }
-        if path.as_os_str().is_empty() {
-            anyhow::bail!("remove path is empty; refusing to remove the dest root");
-        }
+    for declared in metadata.remove.iter() {
+        let abs_path = resolve_remove_path(dest_root, declared)?;
 
-        let dest_path = dest_root.as_path().join(&path);
+        let entry_metadata = match fs::symlink_metadata(abs_path.as_path()) {
+            Ok(entry_metadata) => entry_metadata,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                debug!(
+                    path = %abs_path.as_path().display(),
+                    "remove directive: path absent, skipping"
+                );
+                continue;
+            }
+            Err(e) => {
+                return Err(e).with_context(|| {
+                    format!(
+                        "Failed to inspect remove path: {}",
+                        abs_path.as_path().display()
+                    )
+                });
+            }
+        };
 
-        // Canonicalize (if the path exists) and ensure the result is
-        // still under `dest_root`. This catches `..` traversal that
-        // `Path::join` doesn't strip.
-        if let Ok(canonical) = dest_path.canonicalize()
-            && !canonical.starts_with(dest_root.as_path())
+        let is_symlink = entry_metadata.file_type().is_symlink();
+        let is_dir = entry_metadata.is_dir();
+
+        // The parent must resolve inside the destination root. For a
+        // symlink that is enough: unlinking the link itself is safe even
+        // if its target points elsewhere.
+        if let Some(parent) = abs_path.as_path().parent()
+            && parent.exists()
         {
-            anyhow::bail!(
-                "remove path '{}' escapes the destination root",
-                path.display()
-            );
+            let canonical_parent = fs::canonicalize(parent).with_context(|| {
+                format!("Failed to resolve remove path parent: {}", parent.display())
+            })?;
+            ensure_within_dest_root(&canonical_parent, &canonical_dest_root, declared, true)?;
         }
 
-        if !dest_path.exists() {
-            debug!(path = %path.display(), "remove directive: path absent, skipping");
-            continue;
+        // For a real file or directory also verify the path itself does
+        // not resolve outside via a symlinked ancestor.
+        if !is_symlink {
+            let canonical_path = fs::canonicalize(abs_path.as_path()).with_context(|| {
+                format!(
+                    "Failed to resolve remove path: {}",
+                    abs_path.as_path().display()
+                )
+            })?;
+            ensure_within_dest_root(&canonical_path, &canonical_dest_root, declared, false)?;
         }
 
-        // Use the System trait so DryRunSystem can record the operation
-        // and the per-file policy (`is_dir` => `remove_dir`, else
-        // `remove_file`) lives in one place.
-        let abs_path = AbsPath::new(dest_path.clone())
-            .with_context(|| format!("remove path is not absolute: {}", dest_path.display()))?;
+        // Use the System trait so DryRunSystem can record the operation.
         if dry_run {
             info!(
                 "{} would remove: {}",
                 "→".bright_cyan(),
-                dest_path.display()
+                abs_path.as_path().display()
             );
             stats.inc_removed();
             continue;
         }
 
-        system
-            .remove(&abs_path)
-            .with_context(|| format!("Failed to remove: {}", dest_path.display()))?;
+        if let Some(session) = backup.as_deref_mut() {
+            session.capture(abs_path.as_path(), is_dir)?;
+        }
+
+        let remove_result = if is_dir {
+            system.remove_all(&abs_path)
+        } else {
+            system.remove(&abs_path)
+        };
+        remove_result
+            .with_context(|| format!("Failed to remove: {}", abs_path.as_path().display()))?;
         stats.inc_removed();
-        info!("{} removed: {}", "✓".bright_green(), dest_path.display());
+        info!(
+            "{} removed: {}",
+            "✓".bright_green(),
+            abs_path.as_path().display()
+        );
     }
     Ok(())
 }
@@ -198,6 +256,7 @@ pub(crate) fn read_source_state(
     source_abs: AbsPath,
     source_dir: &std::path::Path,
     has_named_target: bool,
+    config: &guisu_config::Config,
 ) -> Result<SourceState> {
     let spinner = if has_named_target {
         None
@@ -205,14 +264,10 @@ pub(crate) fn read_source_state(
         Some(progress::create_spinner("Reading source state..."))
     };
 
-    let matcher = guisu_config::IgnoreMatcher::from_ignores_toml(source_dir).ok();
-
-    let source_state = if let Some(ref matcher) = matcher {
-        SourceState::read_with_matcher(source_abs, Some(matcher))
-            .context("Failed to read source state with ignore matcher")?
-    } else {
-        SourceState::read(source_abs).context("Failed to read source state")?
-    };
+    let matcher = guisu_config::IgnoreMatcher::from_config(source_dir, config)
+        .context("Failed to load ignore patterns from .guisu/ignores.toml")?;
+    let source_state = SourceState::read_with_matcher(source_abs, Some(&matcher))
+        .context("Failed to read source state with ignore matcher")?;
 
     if let Some(spinner) = spinner {
         spinner.finish_and_clear();
@@ -307,6 +362,18 @@ fn filter_entries_to_apply<'a>(
     entries.sort_by(|a, b| a.path().as_path().cmp(b.path().as_path()));
     entries
 }
+/// Read destination content only for file entries.
+///
+/// Directory and symlink entries are compared via metadata in
+/// `matches_dest_content`, and attempting to read a directory as a file
+/// fails.
+fn read_destination_for_entry(entry: &TargetEntry, dest_path: &AbsPath) -> Result<Option<Vec<u8>>> {
+    match entry {
+        TargetEntry::File { .. } => Ok(read_destination(dest_path)?),
+        TargetEntry::Directory { .. } | TargetEntry::Symlink { .. } => Ok(None),
+    }
+}
+
 /// Handle dry run mode for a single entry
 fn handle_dry_run_entry(
     entry: &TargetEntry,
@@ -316,7 +383,7 @@ fn handle_dry_run_entry(
     show_icons: bool,
     fail_on_decrypt_error: bool,
 ) -> Result<bool> {
-    let dest_content = read_destination(dest_path)?;
+    let dest_content = read_destination_for_entry(entry, dest_path)?;
     let needs_update = entry_needs_update(
         entry,
         dest_path,
@@ -382,7 +449,7 @@ fn handle_interactive_conflict(
 
     // Read the destination once. The conflict detection and the comparison
     // both need its content.
-    let dest_content = read_destination(dest_path)?;
+    let dest_content = read_destination_for_entry(entry, dest_path)?;
 
     // Nothing on disk yet: there is no destination content to review, so the
     // new file is created without a decision.
@@ -511,6 +578,7 @@ fn process_entries_sequential(
     dry_run: bool,
     fail_on_decrypt_error: bool,
     force: bool,
+    mut backup: Option<&mut BackupSession>,
 ) -> Result<()> {
     // Pre-allocate capacity for worst case (all entries applied successfully)
     let mut batch_entries = Vec::with_capacity(entries.len());
@@ -539,7 +607,7 @@ fn process_entries_sequential(
                     fail_on_decrypt_error,
                 )?
             } else {
-                let dest_content = read_destination(&dest_path)?;
+                let dest_content = read_destination_for_entry(entry, &dest_path)?;
                 entry_needs_update(
                     entry,
                     &dest_path,
@@ -549,17 +617,39 @@ fn process_entries_sequential(
                 )?
             };
 
-            if should_apply
-                && let Some(state_data) = apply_entry_with_error_handling(
+            if should_apply {
+                if let Some(session) = backup.as_deref_mut() {
+                    // Capture the destination path before it is written or
+                    // replaced. Directory entries only need their metadata and
+                    // mode; file and symlink entries are captured
+                    // non-recursively.
+                    session.capture(dest_path.as_path(), false)?;
+
+                    // A file entry whose destination is a symlink writes
+                    // through the link into the resolved target. Capture that
+                    // target too when it lives inside the destination root; the
+                    // symlink itself was already recorded above.
+                    if matches!(entry, TargetEntry::File { .. })
+                        && fs::symlink_metadata(dest_path.as_path())
+                            .is_ok_and(|metadata| metadata.file_type().is_symlink())
+                        && let Ok(write_target) = resolve_write_target(&dest_path)
+                        && write_target.as_path() != dest_path.as_path()
+                        && session.contains_destination_path(write_target.as_path())
+                    {
+                        session.capture(write_target.as_path(), false)?;
+                    }
+                }
+
+                if let Some(state_data) = apply_entry_with_error_handling(
                     entry,
                     &dest_path,
                     identities,
                     stats,
                     show_icons,
                     fail_on_decrypt_error,
-                )
-            {
-                batch_entries.push(state_data);
+                ) {
+                    batch_entries.push(state_data);
+                }
             }
         }
     }
@@ -573,6 +663,17 @@ fn process_entries_sequential(
     }
 
     Ok(())
+}
+
+/// Print where the backup run was saved after an apply run that captured paths.
+fn report_backup_location(backup: Option<&BackupSession>) {
+    if let Some(session) = backup
+        && let Some(run_dir) = session.run_dir()
+    {
+        println!();
+        println!("Backups saved to: {}", run_dir.display());
+        println!("Restore with: guisu undo");
+    }
 }
 
 impl Command for ApplyCommand {
@@ -589,6 +690,7 @@ impl Command for ApplyCommand {
         let dest_abs = context.dest_dir().clone();
         let source_dir = context.source_dir();
         let config = &context.config;
+        let working_tree = context.working_tree();
 
         // Load age identities for decryption
         let spinner = progress::create_spinner("Loading identities...");
@@ -616,17 +718,29 @@ impl Command for ApplyCommand {
         // counters that the post-apply summary reads.
         let stats = Arc::new(ApplyStats::new());
 
+        // Backup session. Dry runs never create a backup run directory.
+        let mut backup = if self.backup && !self.dry_run {
+            Some(BackupSession::new(&dest_abs, source_dir)?)
+        } else {
+            None
+        };
+
         // Apply remove directives from .guisu/state.toml.
-        apply_removed_paths(
+        let remove_result = apply_removed_paths(
             &metadata,
             &dest_abs,
             &guisu_engine::RealSystem,
             self.dry_run,
             &stats,
-        )?;
+            backup.as_mut(),
+        );
+        if let Err(error) = remove_result {
+            report_backup_location(backup.as_ref());
+            return Err(error);
+        }
 
         // Create ignore matcher from .guisu/ignores.toml
-        let ignore_matcher = guisu_config::IgnoreMatcher::from_ignores_toml(source_dir)
+        let ignore_matcher = guisu_config::IgnoreMatcher::from_config(source_dir, config)
             .context("Failed to load ignore patterns from .guisu/ignores.toml")?;
 
         // `has_named_target` is true when the user passed exactly one positional
@@ -645,15 +759,16 @@ impl Command for ApplyCommand {
         };
 
         // Read source state
-        let source_state = read_source_state(source_abs.to_owned(), source_dir, has_named_target)?;
+        let source_state =
+            read_source_state(source_abs.to_owned(), source_dir, has_named_target, config)?;
 
         if source_state.is_empty() {
             info!("No files to apply");
+            report_backup_location(backup.as_ref());
             return Ok(ApplyStats::new());
         }
 
         // Build target state
-        let working_tree = context.working_tree();
         let target_state = build_target_state(
             &source_state,
             &processor,
@@ -676,6 +791,7 @@ impl Command for ApplyCommand {
 
         if entries_to_apply.is_empty() {
             info!("No matching files to apply");
+            report_backup_location(backup.as_ref());
             return Ok(ApplyStats::new());
         }
 
@@ -691,7 +807,7 @@ impl Command for ApplyCommand {
         // runs. Parallel execution was removed because rayon `par_iter()`
         // produces non-deterministic print order — see "apply ordering" in
         // CHANGELOG if the regression needs revisiting.
-        process_entries_sequential(
+        let process_result = process_entries_sequential(
             context.database_mut(),
             entries_to_apply,
             &dest_abs,
@@ -702,7 +818,10 @@ impl Command for ApplyCommand {
             self.dry_run,
             fail_on_decrypt_error,
             self.force,
-        )?;
+            backup.as_mut(),
+        );
+        report_backup_location(backup.as_ref());
+        process_result?;
 
         // Return stats instead of printing here
         // The caller (lib.rs) will print the summary after hooks complete
@@ -821,18 +940,29 @@ fn apply_target_entry(
                 })?;
             }
 
-            // Remove existing symlink/file if it exists
-            if dest_path.as_path().exists() || dest_path.as_path().is_symlink() {
-                if dest_path.as_path().is_dir() && !dest_path.as_path().is_symlink() {
+            // Remove existing symlink/file if it exists. Use
+            // `symlink_metadata` so a dangling symlink or a symlink to a
+            // directory is replaced as a link (never followed), and an
+            // existing *empty* directory can be replaced while a non-empty
+            // one is refused by `remove_dir` to preserve user data.
+            match fs::symlink_metadata(dest_path.as_path()) {
+                Ok(metadata) if metadata.is_dir() => {
                     fs::remove_dir(dest_path.as_path()).with_context(|| {
                         format!(
                             "Failed to remove existing directory (must be empty): {dest_path:?}"
                         )
                     })?;
-                } else {
+                }
+                Ok(_) => {
                     fs::remove_file(dest_path.as_path()).with_context(|| {
                         format!("Failed to remove existing file/symlink: {dest_path:?}")
                     })?;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(e).with_context(|| {
+                        format!("Failed to inspect existing destination: {dest_path:?}")
+                    });
                 }
             }
 
@@ -1154,6 +1284,7 @@ mod tests {
             false,
             false,
             false,
+            None,
         );
 
         assert!(result.is_err(), "quit must abort the run");
@@ -1237,12 +1368,14 @@ mod tests {
             dry_run: false,
             force: false,
             interactive: false,
+            backup: false,
         };
 
         assert_eq!(cmd.files, [] as [std::path::PathBuf; 0]);
         assert!(!cmd.dry_run);
         assert!(!cmd.force);
         assert!(!cmd.interactive);
+        assert!(!cmd.backup);
     }
 
     #[test]
@@ -1252,6 +1385,7 @@ mod tests {
             dry_run: false,
             force: false,
             interactive: false,
+            backup: false,
         };
 
         assert_eq!(cmd.files.len(), 2);
@@ -1265,6 +1399,7 @@ mod tests {
             dry_run: true,
             force: false,
             interactive: false,
+            backup: false,
         };
 
         assert!(cmd.dry_run);
@@ -1277,6 +1412,7 @@ mod tests {
             dry_run: false,
             force: true,
             interactive: false,
+            backup: false,
         };
 
         assert!(cmd.force);
@@ -1289,6 +1425,7 @@ mod tests {
             dry_run: false,
             force: false,
             interactive: true,
+            backup: false,
         };
 
         assert!(cmd.interactive);
@@ -1301,6 +1438,7 @@ mod tests {
             dry_run: true,
             force: false,
             interactive: false,
+            backup: false,
         };
 
         let cloned = cmd.clone();
@@ -1308,6 +1446,7 @@ mod tests {
         assert_eq!(cloned.dry_run, cmd.dry_run);
         assert_eq!(cloned.force, cmd.force);
         assert_eq!(cloned.interactive, cmd.interactive);
+        assert_eq!(cloned.backup, cmd.backup);
     }
 
     #[test]
@@ -1487,6 +1626,7 @@ mod tests {
             &guisu_engine::RealSystem,
             false,
             &ApplyStats::new(),
+            None,
         )
         .expect("apply_removed_paths failed");
 
@@ -1519,6 +1659,7 @@ mod tests {
             &guisu_engine::RealSystem,
             false,
             &ApplyStats::new(),
+            None,
         );
         assert!(
             result.is_err(),
@@ -1557,6 +1698,7 @@ mod tests {
             &guisu_engine::RealSystem,
             true,
             &ApplyStats::new(),
+            None,
         )
         .expect("dry-run must not error");
 
@@ -1664,6 +1806,7 @@ mod tests {
             &guisu_engine::RealSystem,
             true,
             &stats,
+            None,
         )
         .expect("apply_removed_paths dry-run must not error");
 
@@ -1766,5 +1909,212 @@ mod tests {
             body.contains("Modified"),
             "entry_needs_update body must enumerate `Modified`"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_apply_target_entry_creates_and_updates_directory_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().expect("Failed to create temp dir");
+        let temp_canon =
+            std::fs::canonicalize(temp.path()).expect("Failed to canonicalize temp dir");
+        let dest_dir = AbsPath::new(temp_canon).expect("Failed to create AbsPath");
+        let rel =
+            guisu_core::path::RelPath::new("nested/managed".into()).expect("Invalid rel path");
+        let dest_path = dest_dir.join(&rel);
+
+        let entry = TargetEntry::Directory {
+            path: rel.clone(),
+            mode: Some(0o750),
+        };
+        apply_target_entry(&entry, &dest_path, &[], false).expect("create directory");
+
+        assert!(dest_path.as_path().is_dir());
+        let mode = std::fs::metadata(dest_path.as_path())
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o750);
+
+        let updated = TargetEntry::Directory {
+            path: rel,
+            mode: Some(0o700),
+        };
+        apply_target_entry(&updated, &dest_path, &[], false).expect("update mode");
+        let mode = std::fs::metadata(dest_path.as_path())
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_apply_target_entry_creates_symlink_with_dangling_target() {
+        let temp = TempDir::new().expect("Failed to create temp dir");
+        let temp_canon =
+            std::fs::canonicalize(temp.path()).expect("Failed to canonicalize temp dir");
+        let dest_dir = AbsPath::new(temp_canon).expect("Failed to create AbsPath");
+        let rel = guisu_core::path::RelPath::new("link".into()).expect("Invalid rel path");
+        let dest_path = dest_dir.join(&rel);
+
+        let entry = TargetEntry::Symlink {
+            path: rel,
+            target: PathBuf::from("missing-target"),
+        };
+        apply_target_entry(&entry, &dest_path, &[], false).expect("create symlink");
+
+        let metadata = std::fs::symlink_metadata(dest_path.as_path()).expect("symlink metadata");
+        assert!(metadata.file_type().is_symlink());
+        assert_eq!(
+            std::fs::read_link(dest_path.as_path()).expect("read link"),
+            PathBuf::from("missing-target")
+        );
+        assert!(
+            !dest_path.as_path().exists(),
+            "target is intentionally dangling"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_apply_target_entry_replaces_empty_directory_with_symlink() {
+        let temp = TempDir::new().expect("Failed to create temp dir");
+        let temp_canon =
+            std::fs::canonicalize(temp.path()).expect("Failed to canonicalize temp dir");
+        let dest_dir = AbsPath::new(temp_canon).expect("Failed to create AbsPath");
+        let rel = guisu_core::path::RelPath::new("replaced".into()).expect("Invalid rel path");
+        let dest_path = dest_dir.join(&rel);
+        std::fs::create_dir(dest_path.as_path()).expect("create empty directory");
+
+        let entry = TargetEntry::Symlink {
+            path: rel,
+            target: PathBuf::from("elsewhere"),
+        };
+        apply_target_entry(&entry, &dest_path, &[], false).expect("replace directory");
+
+        let metadata = std::fs::symlink_metadata(dest_path.as_path()).expect("symlink metadata");
+        assert!(metadata.file_type().is_symlink());
+    }
+
+    #[test]
+    fn test_apply_removed_paths_resolves_tilde_relative_to_dest_root() {
+        let temp = TempDir::new().expect("Failed to create temp dir");
+        let temp_canon =
+            std::fs::canonicalize(temp.path()).expect("Failed to canonicalize temp dir");
+        let dest_dir = AbsPath::new(temp_canon).expect("Failed to create AbsPath");
+
+        let victim = dest_dir.as_path().join(".cache/foo");
+        std::fs::create_dir_all(victim.parent().expect("parent")).expect("create cache dir");
+        std::fs::write(&victim, b"remove me").expect("write victim");
+
+        let mut metadata = guisu_engine::state::Metadata::default();
+        metadata.remove.add("~/.cache/foo".to_owned());
+
+        apply_removed_paths(
+            &metadata,
+            &dest_dir,
+            &guisu_engine::RealSystem,
+            false,
+            &ApplyStats::new(),
+            None,
+        )
+        .expect("apply_removed_paths failed");
+
+        assert!(!victim.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_apply_removed_paths_removes_dangling_symlink() {
+        let temp = TempDir::new().expect("Failed to create temp dir");
+        let temp_canon =
+            std::fs::canonicalize(temp.path()).expect("Failed to canonicalize temp dir");
+        let dest_dir = AbsPath::new(temp_canon).expect("Failed to create AbsPath");
+        let link = dest_dir.as_path().join("dangling");
+        std::os::unix::fs::symlink(dest_dir.as_path().join("missing"), &link)
+            .expect("create dangling symlink");
+
+        let mut metadata = guisu_engine::state::Metadata::default();
+        metadata.remove.add("dangling".to_owned());
+
+        apply_removed_paths(
+            &metadata,
+            &dest_dir,
+            &guisu_engine::RealSystem,
+            false,
+            &ApplyStats::new(),
+            None,
+        )
+        .expect("apply_removed_paths failed");
+
+        assert!(std::fs::symlink_metadata(&link).is_err());
+    }
+
+    #[test]
+    fn test_apply_removed_paths_rejects_traversal() {
+        let temp = TempDir::new().expect("Failed to create temp dir");
+        let temp_canon =
+            std::fs::canonicalize(temp.path()).expect("Failed to canonicalize temp dir");
+        let dest_dir = temp_canon.join("dest");
+        std::fs::create_dir(&dest_dir).expect("create dest");
+        let dest_abs = AbsPath::new(dest_dir).expect("abs dest");
+
+        let outside = temp_canon.join("outside.txt");
+        std::fs::write(&outside, b"sensitive").expect("write outside");
+
+        let mut metadata = guisu_engine::state::Metadata::default();
+        metadata.remove.add("../outside.txt".to_owned());
+
+        let result = apply_removed_paths(
+            &metadata,
+            &dest_abs,
+            &guisu_engine::RealSystem,
+            false,
+            &ApplyStats::new(),
+            None,
+        );
+
+        assert!(result.is_err());
+        assert!(outside.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_apply_removed_paths_rejects_symlinked_parent_escape() {
+        let temp = TempDir::new().expect("Failed to create temp dir");
+        let temp_canon =
+            std::fs::canonicalize(temp.path()).expect("Failed to canonicalize temp dir");
+        let dest_dir = temp_canon.join("dest");
+        let outside_dir = temp_canon.join("outside");
+        std::fs::create_dir(&dest_dir).expect("create dest");
+        std::fs::create_dir(&outside_dir).expect("create outside");
+        let victim = outside_dir.join("victim.txt");
+        std::fs::write(&victim, b"sensitive").expect("write outside victim");
+        std::os::unix::fs::symlink(&outside_dir, dest_dir.join("escape"))
+            .expect("create escaping symlink");
+        let dest_abs = AbsPath::new(dest_dir).expect("abs dest");
+
+        let mut metadata = guisu_engine::state::Metadata::default();
+        metadata.remove.add("escape/victim.txt".to_owned());
+
+        let result = apply_removed_paths(
+            &metadata,
+            &dest_abs,
+            &guisu_engine::RealSystem,
+            false,
+            &ApplyStats::new(),
+            None,
+        );
+
+        let err = result.expect_err("symlinked parent escape must be rejected");
+        assert!(
+            err.to_string().contains("escapes the destination root"),
+            "unexpected error: {err}"
+        );
+        assert!(victim.exists());
     }
 }
