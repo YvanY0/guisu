@@ -379,7 +379,7 @@ fn apply_declared_modes(
             resolve_declared_path(dest_root, declared)?;
         }
         let _ = (dry_run, stats, backup);
-        return Ok(());
+        Ok(())
     }
     #[cfg(unix)]
     {
