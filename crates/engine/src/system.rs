@@ -243,9 +243,9 @@ impl System for RealSystem {
         {
             // On Windows, we need to check if target is a dir or file
             if target.is_dir() {
-                std::os::windows::fs::symlink_dir(target, link.as_path()).map_err(|e| Error::Io(e))
+                std::os::windows::fs::symlink_dir(target, link.as_path()).map_err(Error::Io)
             } else {
-                std::os::windows::fs::symlink_file(target, link.as_path()).map_err(|e| Error::Io(e))
+                std::os::windows::fs::symlink_file(target, link.as_path()).map_err(Error::Io)
             }
         }
     }
