@@ -243,9 +243,18 @@ impl TemplateContext {
     }
 
     /// Get an environment variable
+    ///
+    /// Windows stores environment variable names case-insensitively, so an
+    /// exact lookup is followed by a case-insensitive fallback that keeps
+    /// `env.PATH` working in templates there.
     #[must_use]
     pub fn get_env(&self, key: &str) -> Option<&String> {
-        self.env.get(key)
+        self.env.get(key).or_else(|| {
+            self.env
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                .map(|(_, v)| v)
+        })
     }
 
     /// Collect environment variables
