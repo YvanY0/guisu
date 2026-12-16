@@ -413,21 +413,31 @@ fn apply_backup_restores_existing_directory_mode() {
     let (source, dest) = setup(temp.path());
     let state = temp.path().join("state");
 
-    let source_dir = source.join("home/.config");
-    fs::create_dir_all(&source_dir).unwrap();
-    fs::set_permissions(&source_dir, fs::Permissions::from_mode(0o700)).unwrap();
-    let dest_dir = dest.join(".config");
-    fs::create_dir_all(&dest_dir).unwrap();
-    fs::set_permissions(&dest_dir, fs::Permissions::from_mode(0o750)).unwrap();
+    // Directory modes are not managed by apply (git does not record them),
+    // so an existing directory is never chmod-ed and a mode-only difference
+    // is not a change worth backing up. Use the remove-directive path,
+    // which does capture directories recursively, to prove undo restores a
+    // recorded directory mode.
+    write_state(source.as_path(), "[remove]\npaths = [\"olddir\"]\n");
+    let olddir = dest.join("olddir");
+    fs::create_dir_all(&olddir).unwrap();
+    fs::set_permissions(&olddir, fs::Permissions::from_mode(0o750)).unwrap();
 
     let output = run_guisu(&source, &dest, &state, &["apply", "--backup"]);
     assert_success(&output);
-    let applied_mode = fs::metadata(&dest_dir).unwrap().permissions().mode() & 0o777;
-    assert_eq!(applied_mode, 0o700);
+    assert!(
+        fs::symlink_metadata(&olddir).is_err(),
+        "remove directive should remove the directory"
+    );
+
+    // Recreate with a different mode, then undo: the recorded 0o750 must
+    // come back.
+    fs::create_dir_all(&olddir).unwrap();
+    fs::set_permissions(&olddir, fs::Permissions::from_mode(0o700)).unwrap();
 
     let undo = run_guisu(&source, &dest, &state, &["undo"]);
     assert_success(&undo);
-    let restored_mode = fs::metadata(&dest_dir).unwrap().permissions().mode() & 0o777;
+    let restored_mode = fs::metadata(&olddir).unwrap().permissions().mode() & 0o777;
     assert_eq!(restored_mode, 0o750);
 }
 

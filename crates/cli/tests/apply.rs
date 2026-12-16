@@ -174,20 +174,18 @@ fn force_skips_the_interactive_review() {
 }
 
 /// Source directories and symlinks (including a dangling target) are applied
-/// to the destination, and directory mode is propagated.
+/// to the destination. Directory modes are not managed (git does not record
+/// them), so a created directory just needs to exist.
 #[cfg(unix)]
 #[test]
 #[serial]
 fn apply_creates_source_directories_and_dangling_symlinks() {
-    use std::os::unix::fs::PermissionsExt;
-
     let temp = TempDir::new().expect("create temp directory");
     let (source, dest) = setup(temp.path());
     let state = temp.path().join("state");
 
     let source_dir = source.join("home/.config");
     fs::create_dir_all(&source_dir).expect("create source directory");
-    fs::set_permissions(&source_dir, fs::Permissions::from_mode(0o750)).expect("chmod source");
     std::os::unix::fs::symlink("missing-target", source.join("home/link"))
         .expect("create dangling source symlink");
 
@@ -200,12 +198,6 @@ fn apply_creates_source_directories_and_dangling_symlinks() {
 
     let applied_dir = dest.join(".config");
     assert!(applied_dir.is_dir(), "source directory should be created");
-    let dir_mode = fs::metadata(&applied_dir)
-        .expect("dir metadata")
-        .permissions()
-        .mode()
-        & 0o777;
-    assert_eq!(dir_mode, 0o750, "directory mode should be propagated");
 
     let applied_link = dest.join("link");
     let link_meta = fs::symlink_metadata(&applied_link).expect("symlink metadata");

@@ -463,6 +463,15 @@ pub struct Metadata {
     /// (e.g. `~/.cache/foo`) that `apply` will `rm` if it exists.
     #[serde(default, rename = "remove")]
     pub remove: RemoveConfig,
+
+    /// Explicit permission modes for specific dest paths. Each key is a
+    /// dest-relative path (with the same `~/` convention as `remove`), each
+    /// value an octal permission string (`"700"`, `"600"`, …). Declared
+    /// paths — files or directories — are chmod-ed by `apply` and checked
+    /// by `diff`/`status`/`verify`. Undeclared paths keep the default
+    /// behaviour: files take the source mode, directories are not managed.
+    #[serde(default)]
+    pub mode: ModeConfig,
 }
 
 /// Configuration for create-once files
@@ -479,6 +488,102 @@ pub struct RemoveConfig {
     /// Dest paths (relative to destination) that `apply` should remove
     #[serde(default)]
     pub paths: HashSet<String>,
+}
+
+/// Explicit mode declarations for specific dest paths
+///
+/// Keys are dest-relative paths (with the same `~/` prefix convention as
+/// `[remove]`), values are octal permission strings such as `"700"`. The
+/// leading `~/` is a marker for the destination root, so `"~/.ssh"` and
+/// `".ssh"` name the same path; lookups accept either form.
+/// A `BTreeMap` keeps iteration deterministic (sorted by path), which the
+/// `clippy::iter_over_hash_type` policy requires for user-visible loops.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeConfig {
+    /// Dest path → octal mode string (e.g. `"~/.ssh" = "700"`)
+    #[serde(flatten)]
+    pub entries: std::collections::BTreeMap<String, String>,
+}
+
+impl ModeConfig {
+    /// Look up the declared mode for a dest path, parsed from octal.
+    ///
+    /// `path` is a dest-relative target path (as carried by
+    /// `TargetEntry::path`). A leading `~/` on either the query or the
+    /// declared key is ignored, so `.ssh`, `~/.ssh`, and a key written as
+    /// `~/.ssh` all resolve to the same entry.
+    ///
+    /// Returns `None` when the path is not declared. An unparsable mode
+    /// string is a configuration error and is surfaced as such rather than
+    /// silently skipped.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the declared mode is not a valid octal number
+    /// or exceeds `0o7777`.
+    pub fn mode_for(&self, path: &str) -> Result<Option<u32>> {
+        let bare = path.strip_prefix("~/").unwrap_or(path);
+        let lookup = |key: &str| self.entries.get(key).map(String::as_str);
+        if let Some(text) = lookup(bare).or_else(|| lookup(&format!("~/{bare}"))) {
+            return parse_mode(text).map(Some);
+        }
+        Ok(None)
+    }
+
+    /// Iterate over declared `(path, parsed mode)` pairs in sorted order.
+    ///
+    /// Keys are returned as written in `state.toml` (`~/.ssh` stays
+    /// tilde-prefixed); resolve them against the destination root before
+    /// use.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if any declared mode string is invalid.
+    #[expect(
+        clippy::iter_not_returning_iterator,
+        reason = "validation must happen up front, so the iterator is wrapped in Result"
+    )]
+    pub fn iter(&self) -> Result<impl Iterator<Item = (&str, u32)>> {
+        let result: Result<Vec<_>> = self
+            .entries
+            .iter()
+            .map(|(path, text)| parse_mode(text).map(|mode| (path.as_str(), mode)))
+            .collect();
+        result.map(std::iter::IntoIterator::into_iter)
+    }
+
+    /// Check whether a dest path has a declared mode
+    ///
+    /// Accepts both the bare and the `~/`-prefixed forms (see
+    /// [`ModeConfig::mode_for`]).
+    #[must_use]
+    pub fn contains(&self, path: &str) -> bool {
+        let bare = path.strip_prefix("~/").unwrap_or(path);
+        self.entries
+            .keys()
+            .any(|key| key.strip_prefix("~/").unwrap_or(key) == bare)
+    }
+}
+
+/// Parse an octal mode string (`"700"`, `"640"`, …) into permission bits.
+///
+/// Accepts an optional `0o`/`0O` prefix. Values above `0o7777` are rejected:
+/// setuid/setgid/sticky bits are allowed deliberately (a declared mode is an
+/// explicit user decision), but anything wider is a typo.
+fn parse_mode(text: &str) -> Result<u32> {
+    let trimmed = text.trim();
+    let digits = trimmed
+        .strip_prefix("0o")
+        .or_else(|| trimmed.strip_prefix("0O"))
+        .unwrap_or(trimmed);
+    u32::from_str_radix(digits, 8)
+        .ok()
+        .filter(|mode| *mode <= 0o7777)
+        .ok_or_else(|| {
+            Error::invalid_config(format!(
+                "Invalid mode '{text}' in .guisu/state.toml [mode]: expected octal digits, at most 7777"
+            ))
+        })
 }
 
 impl RemoveConfig {
@@ -756,25 +861,17 @@ impl SourceState {
 
                     WalkedKind::Directory => {
                         // Directories don't carry template/encryption attributes
-                        // and keep their original name.
-                        #[cfg(unix)]
-                        let mode = {
-                            use std::os::unix::fs::PermissionsExt;
-                            let metadata =
-                                std::fs::symlink_metadata(path).map_err(|e| Error::Metadata {
-                                    path: path.clone(),
-                                    source: e,
-                                })?;
-                            Some(metadata.permissions().mode())
-                        };
-
-                        #[cfg(not(unix))]
-                        let mode = None;
-
+                        // and keep their original name. Their mode is not read
+                        // from the source: git does not record directory
+                        // permissions, so a freshly cloned working tree gets
+                        // whatever mode the clone's umask produces. Treating
+                        // that as authoritative would let `apply` widen (or
+                        // narrow) destination modes based on clone noise, so
+                        // directories are managed as structure only.
                         let attrs = FileAttributes {
                             is_template: false,
                             is_encrypted: false,
-                            mode,
+                            mode: None,
                         };
 
                         let target_path = target_path_for(&file_name)?;
@@ -988,7 +1085,11 @@ impl TargetState {
                 attributes,
                 ..
             } => {
-                // Directories don't have content processing
+                // Directories don't have content processing. The attribute
+                // mode is always `None` for directories (the source walk
+                // never reads directory modes; git does not record them), so
+                // the target entry carries no directory permission and
+                // `apply` never chmods an existing directory.
                 let mode = attributes.mode();
 
                 Ok(TargetEntry::Directory {
@@ -1024,6 +1125,11 @@ impl TargetState {
     #[must_use]
     pub fn get(&self, path: &RelPath) -> Option<&TargetEntry> {
         self.entries.get(path)
+    }
+
+    /// Get a mutable target entry by path
+    pub fn get_mut(&mut self, path: &RelPath) -> Option<&mut TargetEntry> {
+        self.entries.get_mut(path)
     }
 
     /// Iterate over all entries
@@ -1099,6 +1205,98 @@ files = ["~/.config/once.txt"]
         assert!(collected.contains(&"~/.cache/foo"));
         assert!(collected.contains(&"~/.config/dead"));
     }
+
+    #[test]
+    fn metadata_mode_round_trip() {
+        // [mode] is a flat table: dest path → octal mode string. It
+        // round-trips through Metadata::load and Metadata::save.
+        let toml = r#"
+[mode]
+"~/.ssh" = "700"
+"~/.ssh/authorized_keys" = "600"
+"#;
+        let parsed: Metadata = toml::from_str(toml).expect("parse toml");
+        assert_eq!(parsed.mode.mode_for("~/.ssh").expect("parse"), Some(0o700));
+        assert_eq!(
+            parsed
+                .mode
+                .mode_for("~/.ssh/authorized_keys")
+                .expect("parse"),
+            Some(0o600)
+        );
+        assert_eq!(parsed.mode.mode_for("undeclared").expect("parse"), None);
+
+        let rendered = toml::to_string(&parsed).expect("render toml");
+        let reparsed: Metadata = toml::from_str(&rendered).expect("parse rendered");
+        assert_eq!(reparsed, parsed);
+    }
+
+    #[test]
+    fn metadata_mode_default_is_empty() {
+        let parsed: Metadata = toml::from_str("").expect("parse empty toml");
+        assert!(parsed.mode.entries.is_empty());
+        assert!(!parsed.mode.contains("~/.ssh"));
+        assert!(parsed.mode.iter().expect("iterate").next().is_none());
+    }
+
+    #[test]
+    fn metadata_mode_lookup_accepts_bare_and_tilde_keys() {
+        // A key written with `~/` is found by the bare dest-relative path
+        // (and vice versa), so callers can pass `TargetEntry::path`
+        // directly.
+        let toml = "[mode]\n\"~/.ssh\" = \"700\"\n\".config/app.conf\" = \"600\"\n";
+        let parsed: Metadata = toml::from_str(toml).expect("parse toml");
+        assert_eq!(parsed.mode.mode_for(".ssh").expect("parse"), Some(0o700));
+        assert_eq!(
+            parsed.mode.mode_for("~/.config/app.conf").expect("parse"),
+            Some(0o600)
+        );
+        assert!(parsed.mode.contains(".ssh"));
+        assert!(parsed.mode.contains("~/.ssh"));
+        assert!(!parsed.mode.contains("missing"));
+    }
+
+    #[test]
+    fn metadata_mode_accepts_zero_o_prefix_and_sticky_bits() {
+        let toml = "[mode]\n\"~/.tmp\" = \"0o1777\"\n";
+        let parsed: Metadata = toml::from_str(toml).expect("parse toml");
+        assert_eq!(parsed.mode.mode_for("~/.tmp").expect("parse"), Some(0o1777));
+    }
+
+    #[test]
+    fn metadata_mode_rejects_invalid_values() {
+        for bad in ["999", "abc", "", "0o10000", "-700", "7.5"] {
+            let toml = format!("[mode]\n\"~/.x\" = \"{bad}\"\n");
+            let parsed: Metadata = toml::from_str(&toml).expect("table itself parses");
+            assert!(
+                parsed.mode.mode_for("~/.x").is_err(),
+                "'{bad}' must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn metadata_mode_iterates_sorted_and_validates_all() {
+        let toml = r#"
+[mode]
+"~/.zsh" = "700"
+"~/.ssh" = "700"
+"#;
+        let parsed: Metadata = toml::from_str(toml).expect("parse toml");
+        let paths: Vec<&str> = parsed
+            .mode
+            .iter()
+            .expect("iterate")
+            .map(|(path, _)| path)
+            .collect();
+        assert_eq!(paths, vec!["~/.ssh", "~/.zsh"]);
+
+        // One bad value fails the whole iteration: callers must not apply a
+        // partial mode set.
+        let toml = "[mode]\n\"~/.ssh\" = \"700\"\n\"~/.bad\" = \"999\"\n";
+        let parsed: Metadata = toml::from_str(toml).expect("parse toml");
+        assert!(parsed.mode.iter().is_err());
+    }
 }
 
 #[cfg(test)]
@@ -1163,8 +1361,10 @@ mod source_walk_tests {
                 assert_eq!(target_path, &rel("dir.j2"));
                 assert!(!attributes.is_template);
                 assert!(!attributes.is_encrypted);
-                #[cfg(unix)]
-                assert!(attributes.mode().is_some());
+                // Directory modes are never read from the source tree (see
+                // the WalkedKind::Directory arm): git does not record them,
+                // so they carry no cross-machine meaning.
+                assert!(attributes.mode().is_none());
             }
             other => panic!("expected directory entry, got {other:?}"),
         }
@@ -1209,7 +1409,7 @@ mod source_walk_tests {
 
     #[cfg(unix)]
     #[test]
-    fn walk_propagates_directory_mode() {
+    fn walk_ignores_directory_mode() {
         use std::os::unix::fs::PermissionsExt;
 
         let temp = TempDir::new().expect("temp dir");
@@ -1218,13 +1418,13 @@ mod source_walk_tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750))
             .expect("set directory mode");
 
+        // Directory modes are never read from the source: git does not
+        // record them, so the entry must carry `mode = None` regardless of
+        // what the on-disk directory mode is.
         let state = SourceState::read_with_matcher(abs_dir(temp.path()), None).expect("read state");
         let entry = state.get(&rel("perm.d")).expect("directory entry");
-        let mode = entry
-            .attributes()
-            .and_then(FileAttributes::mode)
-            .expect("mode");
-        assert_eq!(mode & 0o777, 0o750);
+        let mode = entry.attributes().and_then(FileAttributes::mode);
+        assert_eq!(mode, None);
     }
 
     #[test]

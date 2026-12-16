@@ -163,7 +163,7 @@ impl Command for StatusCommand {
 }
 
 /// Run the status command implementation
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn run_impl(
     database: &mut dyn guisu_engine::state::PersistentState,
     source_dir: &Path,
@@ -263,7 +263,7 @@ fn run_impl(
     let template_ctx_value =
         serde_json::to_value(&template_context).context("Failed to serialize template context")?;
 
-    let target_state = crate::target_state::build_target_state(
+    let mut target_state = crate::target_state::build_target_state(
         &source_state,
         &processor,
         &template_ctx_value,
@@ -278,6 +278,11 @@ fn run_impl(
             );
         },
     );
+
+    // Explicit `[mode]` declarations drive the status comparison for the
+    // declared files and directories, same as for diff and apply.
+    crate::target_state::overlay_declared_modes(&mut target_state, &metadata.mode)
+        .context("Invalid [mode] declaration in .guisu/state.toml")?;
 
     // Read destination state
     let dest_state = DestinationState::new(dest_abs.to_owned());

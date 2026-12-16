@@ -7,12 +7,13 @@ use anyhow::Context;
 use guisu_core::path::AbsPath;
 use std::path::{Component, Path, PathBuf};
 
-/// Resolve a declared `Metadata::remove` path against the destination root.
+/// Resolve a declared `.guisu/state.toml` path against the destination root.
 ///
-/// Declared paths are dest-relative and may use a leading `~/` (or `~\` on
-/// Windows) as a home-relative marker. The marker is stripped and the
-/// remainder is resolved inside `dest_root`, never against the process's
-/// actual home directory.
+/// Used for both the `[remove]` and `[mode]` tables. Declared paths are
+/// dest-relative and may use a leading `~/` (or `~\` on Windows) as a
+/// home-relative marker. The marker is stripped and the remainder is
+/// resolved inside `dest_root`, never against the process's actual home
+/// directory.
 ///
 /// Rejects empty paths, bare `~`, absolute paths, and any lexical traversal
 /// (`..`, root, or Windows prefix components) so a typo or malicious
@@ -22,21 +23,24 @@ use std::path::{Component, Path, PathBuf};
 ///
 /// Returns an error when `declared` is empty, absolute, resolves to the
 /// destination root itself, or contains a traversal component.
-pub(crate) fn resolve_remove_path(dest_root: &AbsPath, declared: &str) -> anyhow::Result<AbsPath> {
+pub(crate) fn resolve_declared_path(
+    dest_root: &AbsPath,
+    declared: &str,
+) -> anyhow::Result<AbsPath> {
     if declared.is_empty() {
-        anyhow::bail!("remove path is empty; refusing to remove the destination root");
+        anyhow::bail!("declared path is empty; refusing to operate on the destination root");
     }
 
     let declared_path = Path::new(declared);
     if declared_path.is_absolute() {
         anyhow::bail!(
-            "remove path '{}' is absolute; must be dest-relative (or start with '~')",
+            "declared path '{}' is absolute; must be dest-relative (or start with '~')",
             declared_path.display()
         );
     }
 
     if declared == "~" {
-        anyhow::bail!("remove path '~' is empty; refusing to remove the destination root");
+        anyhow::bail!("declared path '~' is empty; refusing to operate on the destination root");
     }
 
     let remainder = if let Some(rest) = declared.strip_prefix("~/") {
@@ -55,13 +59,15 @@ pub(crate) fn resolve_remove_path(dest_root: &AbsPath, declared: &str) -> anyhow
     };
 
     if remainder.is_empty() {
-        anyhow::bail!("remove path '{declared}' is empty; refusing to remove the destination root");
+        anyhow::bail!(
+            "declared path '{declared}' is empty; refusing to operate on the destination root"
+        );
     }
 
     let relative = Path::new(remainder);
     if relative.is_absolute() {
         anyhow::bail!(
-            "remove path '{declared}' is absolute; must be dest-relative (or start with '~')"
+            "declared path '{declared}' is absolute; must be dest-relative (or start with '~')"
         );
     }
 
@@ -71,12 +77,12 @@ pub(crate) fn resolve_remove_path(dest_root: &AbsPath, declared: &str) -> anyhow
             Component::Normal(part) => normalized.push(part),
             Component::ParentDir => {
                 anyhow::bail!(
-                    "remove path '{declared}' contains '..' and escapes the destination root"
+                    "declared path '{declared}' contains '..' and escapes the destination root"
                 );
             }
             Component::RootDir | Component::Prefix(_) => {
                 anyhow::bail!(
-                    "remove path '{declared}' is absolute; must be dest-relative (or start with '~')"
+                    "declared path '{declared}' is absolute; must be dest-relative (or start with '~')"
                 );
             }
             Component::CurDir => {}
@@ -84,12 +90,14 @@ pub(crate) fn resolve_remove_path(dest_root: &AbsPath, declared: &str) -> anyhow
     }
 
     if normalized.as_os_str().is_empty() {
-        anyhow::bail!("remove path '{declared}' is empty; refusing to remove the destination root");
+        anyhow::bail!(
+            "declared path '{declared}' is empty; refusing to operate on the destination root"
+        );
     }
 
     AbsPath::new(dest_root.as_path().join(normalized)).with_context(|| {
         format!(
-            "remove path '{declared}' did not resolve to an absolute path under '{}'",
+            "declared path '{declared}' did not resolve to an absolute path under '{}'",
             dest_root.as_path().display()
         )
     })
@@ -176,42 +184,42 @@ mod tests {
     }
 
     #[test]
-    fn resolve_remove_path_treats_tilde_as_dest_root_relative() {
+    fn resolve_declared_path_treats_tilde_as_dest_root_relative() {
         let root = dest_root("/custom/dest");
-        let resolved = resolve_remove_path(&root, "~/.cache/foo").unwrap();
+        let resolved = resolve_declared_path(&root, "~/.cache/foo").unwrap();
         assert_eq!(resolved.as_path(), Path::new("/custom/dest/.cache/foo"));
 
-        let resolved = resolve_remove_path(&root, ".cache/foo").unwrap();
+        let resolved = resolve_declared_path(&root, ".cache/foo").unwrap();
         assert_eq!(resolved.as_path(), Path::new("/custom/dest/.cache/foo"));
     }
 
     #[test]
-    fn resolve_remove_path_rejects_empty_and_bare_tilde() {
+    fn resolve_declared_path_rejects_empty_and_bare_tilde() {
         let root = dest_root("/custom/dest");
         for declared in ["", "~", "~/", "~//"] {
             assert!(
-                resolve_remove_path(&root, declared).is_err(),
+                resolve_declared_path(&root, declared).is_err(),
                 "'{declared}' must be rejected"
             );
         }
     }
 
     #[test]
-    fn resolve_remove_path_rejects_absolute_paths() {
+    fn resolve_declared_path_rejects_absolute_paths() {
         let root = dest_root("/custom/dest");
-        let err = resolve_remove_path(&root, "/etc/passwd").unwrap_err();
+        let err = resolve_declared_path(&root, "/etc/passwd").unwrap_err();
         assert!(err.to_string().contains("is absolute"));
     }
 
     #[test]
-    fn resolve_remove_path_rejects_traversal() {
+    fn resolve_declared_path_rejects_traversal() {
         let root = dest_root("/custom/dest");
         for declared in [
             "../escape",
             "a/../../escape",
             "~/.cache/../../../etc/passwd",
         ] {
-            let err = resolve_remove_path(&root, declared).unwrap_err();
+            let err = resolve_declared_path(&root, declared).unwrap_err();
             assert!(
                 err.to_string().contains("..") || err.to_string().contains("escapes"),
                 "unexpected error for '{declared}': {err}"
@@ -220,10 +228,10 @@ mod tests {
     }
 
     #[test]
-    fn resolve_remove_path_rejects_dot_only() {
+    fn resolve_declared_path_rejects_dot_only() {
         let root = dest_root("/custom/dest");
         for declared in [".", "./", "~/."] {
-            assert!(resolve_remove_path(&root, declared).is_err());
+            assert!(resolve_declared_path(&root, declared).is_err());
         }
     }
 }

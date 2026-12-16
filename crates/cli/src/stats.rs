@@ -16,6 +16,8 @@ pub struct ApplyStats {
     symlinks: AtomicU32,
     /// Number of paths removed via `Metadata::remove`
     removed: AtomicU32,
+    /// Number of paths chmod-ed via `Metadata::mode`
+    mode_fixed: AtomicU32,
     /// Number of failed operations
     failed: AtomicU32,
 }
@@ -47,6 +49,11 @@ impl ApplyStats {
         self.removed.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Increment mode-fixed count (paths chmod-ed via `Metadata::mode`).
+    pub fn inc_mode_fixed(&self) {
+        self.mode_fixed.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Increment failed operation count
     pub fn inc_failed(&self) {
         self.failed.fetch_add(1, Ordering::Relaxed);
@@ -72,14 +79,19 @@ impl ApplyStats {
         self.removed.load(Ordering::Relaxed) as usize
     }
 
+    /// Get current mode-fixed count (paths chmod-ed via `Metadata::mode`)
+    pub fn mode_fixed(&self) -> usize {
+        self.mode_fixed.load(Ordering::Relaxed) as usize
+    }
+
     /// Get current failed operation count
     pub fn failed(&self) -> usize {
         self.failed.load(Ordering::Relaxed) as usize
     }
 
-    /// Get total count (excludes failed; includes removes)
+    /// Get total count (excludes failed; includes removes and mode fixes)
     pub fn total(&self) -> usize {
-        self.files() + self.directories() + self.symlinks() + self.removed()
+        self.files() + self.directories() + self.symlinks() + self.removed() + self.mode_fixed()
     }
 
     /// Create a snapshot of current stats
@@ -92,6 +104,7 @@ impl ApplyStats {
             directories: AtomicU32::new(self.directories.load(Ordering::Relaxed)),
             symlinks: AtomicU32::new(self.symlinks.load(Ordering::Relaxed)),
             removed: AtomicU32::new(self.removed.load(Ordering::Relaxed)),
+            mode_fixed: AtomicU32::new(self.mode_fixed.load(Ordering::Relaxed)),
             failed: AtomicU32::new(self.failed.load(Ordering::Relaxed)),
         }
     }
@@ -159,7 +172,8 @@ impl ApplyStats {
         let symlinks = self.symlinks();
         let files = self.files();
         let removed = self.removed();
-        if directories == 0 && symlinks == 0 && removed == 0 {
+        let mode_fixed = self.mode_fixed();
+        if directories == 0 && symlinks == 0 && removed == 0 && mode_fixed == 0 {
             return Ok(());
         }
         let mut parts = Vec::new();
@@ -174,6 +188,9 @@ impl ApplyStats {
         }
         if removed > 0 {
             parts.push(format!("{removed} removed"));
+        }
+        if mode_fixed > 0 {
+            parts.push(format!("{mode_fixed} modes set"));
         }
         writeln!(writer, "  {}", parts.join(", ").dimmed())
     }

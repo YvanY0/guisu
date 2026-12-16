@@ -19,7 +19,7 @@ use std::sync::Arc;
 use crate::command::Command;
 use crate::common::RuntimeContext;
 use crate::utils::filter::path_matches_any_filter;
-use crate::utils::path::resolve_remove_path;
+use crate::utils::path::resolve_declared_path;
 
 /// Entry types accepted by '--include' / '--exclude'.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -91,7 +91,13 @@ impl Command for VerifyCommand {
         let metadata =
             Metadata::load(context.source_dir()).context("Failed to load source metadata")?;
 
-        let target_state = build_verify_target_state(context)?;
+        let mut target_state = build_verify_target_state(context)?;
+
+        // Explicit `[mode]` declarations are drift-checked too: a declared
+        // file or directory whose destination mode differs from the
+        // declaration is drift, same as content drift.
+        crate::target_state::overlay_declared_modes(&mut target_state, &metadata.mode)
+            .context("Invalid [mode] declaration in .guisu/state.toml")?;
 
         let dest_root = context.dest_dir();
         let identities = context.load_identities()?;
@@ -304,7 +310,7 @@ fn matches_wanted_remove_path(
     if wanted_paths.is_empty() {
         return true;
     }
-    let Ok(abs_path) = resolve_remove_path(dest_root, declared) else {
+    let Ok(abs_path) = resolve_declared_path(dest_root, declared) else {
         return false;
     };
     let Ok(relative) = abs_path.as_path().strip_prefix(dest_root.as_path()) else {
@@ -341,7 +347,7 @@ fn remove_filter_passes(exclude: &[EntryTypeArg], include: &[EntryTypeArg]) -> b
 /// escaping the destination root) or when metadata lookup fails for reasons
 /// other than "not found".
 fn remove_path_exists(dest_root: &AbsPath, declared: &str) -> Result<bool> {
-    let abs_path = resolve_remove_path(dest_root, declared)
+    let abs_path = resolve_declared_path(dest_root, declared)
         .with_context(|| format!("Invalid remove path '{declared}'"))?;
     match std::fs::symlink_metadata(abs_path.as_path()) {
         Ok(_) => Ok(true),

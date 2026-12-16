@@ -14,8 +14,52 @@ use guisu_engine::adapters::crypto::CryptoDecryptorAdapter;
 use guisu_engine::adapters::template::TemplateRendererAdapter;
 use guisu_engine::entry::{SourceEntry, TargetEntry};
 use guisu_engine::processor::ContentProcessor;
-use guisu_engine::state::{SourceState, TargetState};
+use guisu_engine::state::{ModeConfig, SourceState, TargetState};
 use rayon::prelude::*;
+
+/// Overlay explicit `[mode]` declarations from `.guisu/state.toml` onto the
+/// target entries.
+///
+/// A declared path's target mode becomes the declaration itself, for files
+/// and directories alike. After this, every downstream comparison (apply's
+/// needs-update check, `diff`, `verify`, `status`) and the entry writer use
+/// the declared mode instead of the source-derived one, so a declared file
+/// is written with its declared mode in the same pass and no later step
+/// clobbers it. Declared paths that are not managed entries are left for
+/// the dest-side pre-pass in `apply` (and the unmanaged loops in `verify`
+/// and `diff`).
+///
+/// # Errors
+///
+/// Returns an error if any declared mode string is not valid octal.
+pub(crate) fn overlay_declared_modes(
+    target_state: &mut TargetState,
+    mode_config: &ModeConfig,
+) -> anyhow::Result<()> {
+    for (declared, mode) in mode_config.iter()? {
+        let bare = declared.strip_prefix("~/").unwrap_or(declared);
+        let Ok(rel) = RelPath::new(std::path::PathBuf::from(bare)) else {
+            // Not a usable dest-relative path (`.`, empty, …). The
+            // dest-side loops resolve the same key through
+            // `resolve_declared_path` and report the problem there.
+            continue;
+        };
+        match target_state.get_mut(&rel) {
+            Some(
+                TargetEntry::File {
+                    mode: entry_mode, ..
+                }
+                | TargetEntry::Directory {
+                    mode: entry_mode, ..
+                },
+            ) => {
+                *entry_mode = Some(mode);
+            }
+            Some(TargetEntry::Symlink { .. }) | None => {}
+        }
+    }
+    Ok(())
+}
 
 /// Build the target state for `status` and `diff`.
 ///

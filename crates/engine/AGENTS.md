@@ -10,7 +10,7 @@ Core pipeline: state management, hooks, file processing, persistent state (redb)
 - **Content processing order** — decrypt (`.age`) first, then render template (`.j2`). Reversed for `.j2.age`.
 - **Hook execution** — hooks with same `order` run in parallel (rayon), different `order` runs sequentially.
 - **Hash comparison** — use `subtle::ConstantTimeEq` for security-sensitive hash comparisons, not `==`.
-- **Permissions** — the source file's `metadata().mode()` is the source of truth for permissions. `apply` propagates it to the destination. Do not encode permissions in the filename.
+- **Permissions** — the source file's `metadata().mode()` is the source of truth for permissions. `apply` propagates it to the destination. Do not encode permissions in the filename. Directory modes are never read or applied: git does not record directory permissions, so the source tree's directory modes are clone-environment noise. Explicit per-path modes come from the `[mode]` table in `state.toml` (`Metadata::mode`), which is overlaid onto entries and chmod-ed on apply.
 
 ## Module Visibility
 

@@ -24,7 +24,7 @@ The bold arrows show the **writes** the apply loop performs. The persistent hash
 
 | Store | Where it lives | Mutable? | Notes |
 | --- | --- | --- | --- |
-| **Source** | Files in the source repository (filesystem) | Read-only during apply | Includes regular files, directories, and real symlinks. File names encode extensions (`.j2`, `.age`, `.j2.age`), and file/directory mode bits come from `metadata().mode()`. Directory and symlink names are not extension-stripped; symlink targets are recorded without following links. |
+| **Source** | Files in the source repository (filesystem) | Read-only during apply | Includes regular files, directories, and real symlinks. File names encode extensions (`.j2`, `.age`, `.j2.age`), and file mode bits come from `metadata().mode()`. Directory modes are never read: git does not record directory permissions, so a cloned tree's directory modes are umask noise. Directory and symlink names are not extension-stripped; symlink targets are recorded without following links. |
 | **Target** | Rendered, decrypted content (in memory) | Recomputed on demand | Always the desired post-`apply` state for a given source. Inline `age:` values are decrypted strictly by default; only actual detected ciphertext is treated as encrypted. |
 | **Destination** | The actual files on the user's machine (filesystem) | Read + Write | Where the user's dotfiles actually live. |
 | **Persistent** | `redb` database at `${XDG_STATE_HOME:-~/.local/state}/guisu/state.db` (mode `0600` on Unix) | Written after a successful apply | Content hash + mode of the last applied target, hook state, and the rendered config-template cache keyed by template content and context. |
@@ -96,7 +96,8 @@ pub struct FileAttributes {
 }
 ```
 
-`is_template` and `is_encrypted` are decoded from the filename extension at read time, for regular files only. `mode` is read from the source file's `metadata().mode()` and propagated to the destination by `apply` for files and directories. Symlinks carry their recorded link target instead. The
+`is_template` and `is_encrypted` are decoded from the filename extension at read time, for regular files only. `mode` is read from the source file's `metadata().mode()` and propagated to the destination by `apply` for files; directories always carry `mode = None` because git does not record directory permissions. Symlinks carry their recorded link target instead. On top of the source-derived mode, a `[mode]` table in `.guisu/state.toml` can declare an explicit octal mode for specific paths; the declaration is overlaid onto the entry (replacing the source mode) and its destination is chmod-ed on every apply, files and directories alike. See [User Guide — File Attributes](../user-guide/file-attributes.md#declared-modes).
+The
 permission-related bitflags (`private_` / `readonly_` / `executable_`
 / `dot_` / `exact_`) and the entry-type prefixes (`modify_` /
 `remove_` / `symlink_`) are no longer recognized. See

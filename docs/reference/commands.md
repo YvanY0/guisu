@@ -96,7 +96,11 @@ renamed into place, so an interrupted run never leaves a half-written file
 behind. A destination file that is a symlink keeps its symlink: the content goes
 to the file the link points at.
 
-Source directories are created and their modes propagated. Source symlinks are
+Source directories are created and never chmod-ed; their modes are not
+managed (git does not record directory permissions). Paths declared in the
+`[mode]` table of `.guisu/state.toml` are chmod-ed to the declared octal mode
+on every run, files and directories alike, before entries are applied. Source
+symlinks are
 created as symlinks, including links with dangling targets; an existing file,
 symlink, or empty directory at the destination is replaced, while a non-empty
 directory is left in place and causes an error. Hooks run around a top-level
@@ -263,7 +267,9 @@ By default it checks files, directories, symlinks, and
 `Metadata::remove` paths. Symlinks are compared by their stored target,
 including dangling links. A create-once entry is only drift while its
 destination is missing; once present, local changes to it are not drift.
-Hooks and scripts are skipped in v1 — run `guisu status` if you also need to
+A path declared in `[mode]` in `.guisu/state.toml` is also drift-checked:
+its destination mode must equal the declared octal mode, for files and
+directories alike. Hooks and scripts are skipped in v1 — run `guisu status` if you also need to
 check hook source drift. To see *what* drifted, run `guisu diff`.
 
 `guisu verify` recurses into all managed entries; it does not limit recursion depth. Use `--include`/`--exclude` to filter which entry types are checked.

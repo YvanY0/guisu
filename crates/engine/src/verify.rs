@@ -150,6 +150,13 @@ pub fn matches_dest_content(
             Ok(MatchResult::Match)
         }
         TargetEntry::Directory { mode, .. } => {
+            // Existence and type are always compared. Directory modes are
+            // *not* compared by default: the source walk never produces one
+            // (git does not record directory permissions, so the source's
+            // would-be mode is clone-environment noise), and `mode` arrives
+            // as `None`. An explicit `.guisu/state.toml` `[mode]`
+            // declaration is overlaid onto the entry before comparison, and
+            // a declared directory's mode *is* drift-checked here.
             if !dest_path.as_path().exists() {
                 return Ok(MatchResult::Missing);
             }
@@ -158,16 +165,16 @@ pub fn matches_dest_content(
             }
 
             #[cfg(unix)]
-            {
+            if let Some(target_mode) = mode {
                 use std::os::unix::fs::PermissionsExt;
-                if let Some(target_mode) = mode
-                    && let Ok(metadata) = fs::metadata(dest_path.as_path())
-                {
-                    let current_mode = metadata.permissions().mode() & PERM_MASK;
-                    let target_mode_masked = *target_mode & PERM_MASK;
-                    if current_mode != target_mode_masked {
-                        return Ok(MatchResult::Modified);
-                    }
+                let metadata =
+                    fs::metadata(dest_path.as_path()).map_err(|source| crate::Error::Metadata {
+                        path: dest_path.as_path().to_path_buf(),
+                        source,
+                    })?;
+                let current_mode = metadata.permissions().mode() & PERM_MASK;
+                if current_mode != target_mode & PERM_MASK {
+                    return Ok(MatchResult::Modified);
                 }
             }
 
@@ -354,46 +361,69 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn directory_match_checks_type_and_permissions() {
+    fn directory_match_checks_type_only() {
         use std::os::unix::fs::PermissionsExt;
 
         let temp = TempDir::new().expect("temp dir");
         let root = abs_temp(&temp);
         let path = root.join(&rel("managed"));
         fs::create_dir(path.as_path()).expect("create dir");
-        fs::set_permissions(path.as_path(), fs::Permissions::from_mode(0o750))
+        fs::set_permissions(path.as_path(), fs::Permissions::from_mode(0o700))
             .expect("set permissions");
 
-        // Raw target mode carries S_IFDIR; comparison must mask to permission bits.
-        let matching = TargetEntry::Directory {
+        // Directory modes are not compared: the destination keeps whatever
+        // mode it has, whatever the (always-None) target mode says.
+        let entry = TargetEntry::Directory {
             path: rel("managed"),
-            mode: Some(0o040_750),
+            mode: None,
         };
         assert_eq!(
-            matches_dest(&matching, &path, &[], true).expect("compare"),
+            matches_dest(&entry, &path, &[], true).expect("compare"),
             MatchResult::Match
-        );
-
-        let wrong_mode = TargetEntry::Directory {
-            path: rel("managed"),
-            mode: Some(0o040_700),
-        };
-        assert_eq!(
-            matches_dest(&wrong_mode, &path, &[], true).expect("compare"),
-            MatchResult::Modified
         );
 
         let missing_path = root.join(&rel("absent"));
         assert_eq!(
-            matches_dest(&matching, &missing_path, &[], true).expect("compare"),
+            matches_dest(&entry, &missing_path, &[], true).expect("compare"),
             MatchResult::Missing
         );
 
         fs::write(root.join(&rel("regular")).as_path(), b"x").expect("write file");
         let regular_path = root.join(&rel("regular"));
         assert_eq!(
-            matches_dest(&matching, &regular_path, &[], true).expect("compare"),
+            matches_dest(&entry, &regular_path, &[], true).expect("compare"),
             MatchResult::Modified
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_match_checks_a_declared_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().expect("temp dir");
+        let root = abs_temp(&temp);
+        let path = root.join(&rel("managed"));
+        fs::create_dir(path.as_path()).expect("create dir");
+        fs::set_permissions(path.as_path(), fs::Permissions::from_mode(0o755))
+            .expect("set permissions");
+
+        // A declared `[mode]` is overlaid onto the entry before comparison,
+        // so a destination that disagrees with the declaration is drift.
+        let entry = TargetEntry::Directory {
+            path: rel("managed"),
+            mode: Some(0o700),
+        };
+        assert_eq!(
+            matches_dest(&entry, &path, &[], true).expect("compare"),
+            MatchResult::Modified
+        );
+
+        fs::set_permissions(path.as_path(), fs::Permissions::from_mode(0o700))
+            .expect("set permissions");
+        assert_eq!(
+            matches_dest(&entry, &path, &[], true).expect("compare"),
+            MatchResult::Match
         );
     }
 

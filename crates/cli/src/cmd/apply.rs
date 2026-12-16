@@ -23,7 +23,7 @@ use crate::conflict::{ConflictAction, ConflictHandler};
 use crate::stats::ApplyStats;
 use crate::ui::progress;
 use crate::utils::filter::path_matches_any_filter;
-use crate::utils::path::{SourceDirExt, resolve_remove_path};
+use crate::utils::path::{SourceDirExt, resolve_declared_path};
 
 // File permission constants
 #[cfg(unix)]
@@ -115,7 +115,7 @@ fn ensure_within_dest_root(
         .strip_prefix(canonical_dest_root)
         .is_ok_and(|relative| allow_root || !relative.as_os_str().is_empty());
     if !inside {
-        anyhow::bail!("remove path '{declared}' escapes the destination root");
+        anyhow::bail!("declared state.toml path '{declared}' escapes the destination root");
     }
     Ok(())
 }
@@ -149,7 +149,7 @@ fn apply_removed_paths(
     })?;
 
     for declared in metadata.remove.iter() {
-        let abs_path = resolve_remove_path(dest_root, declared)?;
+        let abs_path = resolve_declared_path(dest_root, declared)?;
 
         let entry_metadata = match fs::symlink_metadata(abs_path.as_path()) {
             Ok(entry_metadata) => entry_metadata,
@@ -227,6 +227,204 @@ fn apply_removed_paths(
         );
     }
     Ok(())
+}
+
+/// Verify that a declared mode path stays inside the destination root and
+/// return its on-disk permission bits.
+///
+/// Mirrors the remove-directive checks: the parent chain must canonicalize
+/// inside the destination root, and so must the path itself for a real
+/// file or directory. Symlinks are rejected by the caller before this
+/// runs.
+///
+/// # Errors
+///
+/// Returns an error when the parent or the path resolves outside the
+/// destination root, or when metadata cannot be read.
+#[cfg(unix)]
+fn checked_mode_path(
+    abs_path: &AbsPath,
+    canonical_dest_root: &Path,
+    declared: &str,
+) -> Result<u32> {
+    use std::os::unix::fs::PermissionsExt;
+
+    if let Some(parent) = abs_path.as_path().parent()
+        && parent.exists()
+    {
+        let canonical_parent = fs::canonicalize(parent)
+            .with_context(|| format!("Failed to resolve mode path parent: {}", parent.display()))?;
+        ensure_within_dest_root(&canonical_parent, canonical_dest_root, declared, true)?;
+    }
+
+    let canonical_path = fs::canonicalize(abs_path.as_path()).with_context(|| {
+        format!(
+            "Failed to resolve mode path: {}",
+            abs_path.as_path().display()
+        )
+    })?;
+    ensure_within_dest_root(&canonical_path, canonical_dest_root, declared, false)?;
+
+    let metadata = fs::symlink_metadata(abs_path.as_path()).with_context(|| {
+        format!(
+            "Failed to inspect mode path: {}",
+            abs_path.as_path().display()
+        )
+    })?;
+    Ok(metadata.permissions().mode() & guisu_engine::verify::PERM_MASK)
+}
+
+/// Set or report the mode for one declared path.
+///
+/// Shared by the real and dry-run paths of [`apply_declared_modes`]: both
+/// count the change; only the real path captures a backup and chmods.
+///
+/// # Errors
+///
+/// Returns an error when the backup capture or the permission change
+/// fails.
+#[cfg(unix)]
+fn apply_one_declared_mode(
+    abs_path: &AbsPath,
+    current_mode: u32,
+    mode: u32,
+    dry_run: bool,
+    stats: &ApplyStats,
+    backup: Option<&mut BackupSession>,
+) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    if current_mode == mode {
+        debug!(
+            path = %abs_path.as_path().display(),
+            "mode directive: already correct, skipping"
+        );
+        return Ok(());
+    }
+
+    if dry_run {
+        info!(
+            "{} would chmod {:o} -> {:o}: {}",
+            "→".bright_cyan(),
+            current_mode,
+            mode,
+            abs_path.as_path().display()
+        );
+        stats.inc_mode_fixed();
+        return Ok(());
+    }
+
+    if let Some(session) = backup {
+        session.capture(abs_path.as_path(), false)?;
+    }
+
+    fs::set_permissions(abs_path.as_path(), fs::Permissions::from_mode(mode)).with_context(
+        || {
+            format!(
+                "Failed to set mode {:o} on: {}",
+                mode,
+                abs_path.as_path().display()
+            )
+        },
+    )?;
+    stats.inc_mode_fixed();
+    info!(
+        "{} mode {:o} -> {:o}: {}",
+        "✓".bright_green(),
+        current_mode,
+        mode,
+        abs_path.as_path().display()
+    );
+    Ok(())
+}
+
+/// Apply the explicit `[mode]` declarations from `.guisu/state.toml`.
+///
+/// Each entry maps a dest-relative path (same `~/` convention as
+/// `[remove]`) to an octal mode such as `"700"`. When the path exists in
+/// the destination its mode is set exactly as declared — files and
+/// directories alike, including widening or narrowing. This is the escape
+/// hatch for paths whose mode git cannot carry (notably directories, whose
+/// source modes are clone-umask noise).
+///
+/// Missing paths are silently skipped: a declaration for a path `apply`
+/// has not created yet takes effect on a later run, and stays a no-op
+/// otherwise. Existing modes are compared first, so an already-correct
+/// path is not rewritten (and not backed up) — the pass is idempotent.
+///
+/// Paths that escape the destination root (absolute paths, `..` segments,
+/// or symlinked parents pointing outside it) are rejected, mirroring the
+/// remove-directive safety checks. A declared symlink is skipped without
+/// error: its mode belongs to its target, not to the link.
+fn apply_declared_modes(
+    metadata: &guisu_engine::state::Metadata,
+    dest_root: &AbsPath,
+    dry_run: bool,
+    stats: &ApplyStats,
+    mut backup: Option<&mut BackupSession>,
+) -> Result<()> {
+    #[cfg(not(unix))]
+    {
+        // Mode bits are a Unix concept; on other platforms the declarations
+        // are accepted but have nothing to act on. Validate them anyway so
+        // a typo is still reported.
+        metadata.mode.iter()?;
+        let _ = (dry_run, stats, backup, dest_root);
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        let canonical_dest_root = fs::canonicalize(dest_root.as_path()).with_context(|| {
+            format!(
+                "Failed to resolve destination root: {}",
+                dest_root.as_path().display()
+            )
+        })?;
+
+        for (declared, mode) in metadata.mode.iter()? {
+            let abs_path = resolve_declared_path(dest_root, declared)?;
+
+            let entry_metadata = match fs::symlink_metadata(abs_path.as_path()) {
+                Ok(entry_metadata) => entry_metadata,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    debug!(
+                        path = %abs_path.as_path().display(),
+                        "mode directive: path absent, skipping"
+                    );
+                    continue;
+                }
+                Err(e) => {
+                    return Err(e).with_context(|| {
+                        format!(
+                            "Failed to inspect mode path: {}",
+                            abs_path.as_path().display()
+                        )
+                    });
+                }
+            };
+
+            // A symlink's mode is a property of its target, and chmod-ing
+            // through the link would touch a path outside the declaration.
+            if entry_metadata.file_type().is_symlink() {
+                debug!(
+                    path = %abs_path.as_path().display(),
+                    "mode directive: path is a symlink, skipping"
+                );
+                continue;
+            }
+
+            let current_mode = checked_mode_path(&abs_path, &canonical_dest_root, declared)?;
+            apply_one_declared_mode(
+                &abs_path,
+                current_mode,
+                mode,
+                dry_run,
+                stats,
+                backup.as_deref_mut(),
+            )?;
+        }
+        Ok(())
+    }
 }
 
 /// Setup content processor with decryptor and template renderer
@@ -740,6 +938,16 @@ impl Command for ApplyCommand {
             return Err(error);
         }
 
+        // Apply explicit [mode] declarations from .guisu/state.toml. Runs
+        // before the entry loop so a declared directory already has its
+        // final mode when apply creates files inside it.
+        let mode_result =
+            apply_declared_modes(&metadata, &dest_abs, self.dry_run, &stats, backup.as_mut());
+        if let Err(error) = mode_result {
+            report_backup_location(backup.as_ref());
+            return Err(error);
+        }
+
         // Create ignore matcher from .guisu/ignores.toml
         let ignore_matcher = guisu_config::IgnoreMatcher::from_config(source_dir, config)
             .context("Failed to load ignore patterns from .guisu/ignores.toml")?;
@@ -770,7 +978,7 @@ impl Command for ApplyCommand {
         }
 
         // Build target state
-        let target_state = build_target_state(
+        let mut target_state = build_target_state(
             &source_state,
             &processor,
             source_abs,
@@ -780,6 +988,12 @@ impl Command for ApplyCommand {
             all_variables,
             has_named_target,
         )?;
+
+        // Explicit `[mode]` declarations win over source-derived modes so
+        // the entry loop writes files with the declared mode and the
+        // needs-update comparison matches it.
+        crate::target_state::overlay_declared_modes(&mut target_state, &metadata.mode)
+            .context("Invalid [mode] declaration in .guisu/state.toml")?;
 
         // Filter entries to apply
         let entries_to_apply = filter_entries_to_apply(
@@ -920,19 +1134,13 @@ fn apply_target_entry(
             Ok(())
         }
 
-        TargetEntry::Directory { mode, .. } => {
-            // Create directory
+        TargetEntry::Directory { .. } => {
+            // Create the directory if missing; an existing directory is
+            // left alone, including its mode. Directory permissions are not
+            // managed: git does not record them, so the source walk never
+            // produces a directory mode and there is nothing to propagate.
             fs::create_dir_all(dest_path.as_path())
                 .with_context(|| format!("Failed to create directory: {dest_path:?}"))?;
-
-            // Set permissions
-            #[cfg(unix)]
-            if let Some(mode) = mode {
-                use std::os::unix::fs::PermissionsExt;
-                let permissions = fs::Permissions::from_mode(*mode);
-                fs::set_permissions(dest_path.as_path(), permissions)
-                    .with_context(|| format!("Failed to set permissions: {dest_path:?}"))?;
-            }
 
             Ok(())
         }
@@ -1918,7 +2126,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn test_apply_target_entry_creates_and_updates_directory_mode() {
+    fn test_apply_target_entry_creates_directory_without_touching_existing_mode() {
         use std::os::unix::fs::PermissionsExt;
 
         let temp = TempDir::new().expect("Failed to create temp dir");
@@ -1929,25 +2137,20 @@ mod tests {
             guisu_core::path::RelPath::new("nested/managed".into()).expect("Invalid rel path");
         let dest_path = dest_dir.join(&rel);
 
+        // Directory modes are not managed (git does not record them), so
+        // apply creates the directory and never chmods it.
         let entry = TargetEntry::Directory {
-            path: rel.clone(),
-            mode: Some(0o750),
+            path: rel,
+            mode: None,
         };
         apply_target_entry(&entry, &dest_path, &[], false).expect("create directory");
 
         assert!(dest_path.as_path().is_dir());
-        let mode = std::fs::metadata(dest_path.as_path())
-            .expect("metadata")
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o750);
 
-        let updated = TargetEntry::Directory {
-            path: rel,
-            mode: Some(0o700),
-        };
-        apply_target_entry(&updated, &dest_path, &[], false).expect("update mode");
+        // A pre-existing directory keeps its mode across re-apply.
+        std::fs::set_permissions(dest_path.as_path(), std::fs::Permissions::from_mode(0o700))
+            .expect("set permissions");
+        apply_target_entry(&entry, &dest_path, &[], false).expect("re-apply existing directory");
         let mode = std::fs::metadata(dest_path.as_path())
             .expect("metadata")
             .permissions()

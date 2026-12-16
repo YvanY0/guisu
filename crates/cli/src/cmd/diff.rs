@@ -409,7 +409,7 @@ fn run_impl(
     let template_ctx_value =
         serde_json::to_value(&template_context).context("Failed to serialize template context")?;
 
-    let target_state = crate::target_state::build_target_state(
+    let mut target_state = crate::target_state::build_target_state(
         &source_state,
         &processor,
         &template_ctx_value,
@@ -426,6 +426,12 @@ fn run_impl(
             );
         },
     );
+
+    // Explicit `[mode]` declarations participate in the diff: a declared
+    // file or directory is compared against the declared mode, not the
+    // (nonexistent, for directories) source mode.
+    crate::target_state::overlay_declared_modes(&mut target_state, &metadata.mode)
+        .context("Invalid [mode] declaration in .guisu/state.toml")?;
 
     // All path-formatting decisions flow through this one formatter.
     let formatter = PathFormatter::new(dest_abs);
