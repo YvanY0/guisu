@@ -983,7 +983,7 @@ fn apply_target_entry(
             {
                 use std::os::windows::fs::symlink_file;
                 symlink_file(target, dest_path.as_path())
-                    .with_context(|| format!("Failed to create symlink: {:?}", dest_path))?;
+                    .with_context(|| format!("Failed to create symlink: {dest_path:?}"))?;
             }
 
             Ok(())

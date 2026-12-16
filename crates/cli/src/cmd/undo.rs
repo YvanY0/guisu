@@ -757,6 +757,10 @@ fn set_unix_mode(path: &Path, mode: u32) -> Result<()> {
 
 /// Set Unix permissions on `path`; a no-op on other platforms.
 #[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the Unix variant returns errors; the signature stays uniform"
+)]
 fn set_unix_mode(_path: &Path, _mode: u32) -> Result<()> {
     Ok(())
 }
