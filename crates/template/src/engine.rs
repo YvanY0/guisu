@@ -810,6 +810,7 @@ mod tests {
         assert!(result.is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn test_template_loader_read_error() {
         use std::fs;

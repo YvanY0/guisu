@@ -287,10 +287,11 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
-    use tempfile::TempDir;
 
     #[cfg(unix)]
     use guisu_core::path::RelPath;
+    #[cfg(unix)]
+    use tempfile::TempDir;
 
     #[cfg(unix)]
     fn abs_temp(temp: &TempDir) -> AbsPath {
