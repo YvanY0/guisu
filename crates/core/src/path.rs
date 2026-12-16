@@ -323,7 +323,7 @@ impl RelPath {
     /// let config = RelPath::new(".config".into())?;
     /// let nvim = RelPath::new("nvim".into())?;
     /// let path = config.join(&nvim);
-    /// assert_eq!(path.as_path().to_str().unwrap(), ".config/nvim");
+    /// assert_eq!(path.as_path(), std::path::Path::new(".config/nvim"));
     /// # Ok(())
     /// # }
     /// ```
