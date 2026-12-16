@@ -12,6 +12,7 @@ use tracing::debug;
 use crate::command::Command;
 use crate::common::RuntimeContext;
 use guisu_config::Config;
+use guisu_crypto::Recipient;
 
 use serde::Serialize;
 
@@ -399,6 +400,37 @@ fn extract_public_keys(config: &Config) -> Vec<String> {
     }
 }
 
+/// Minimum label column width, in characters.
+const MIN_LABEL_WIDTH: usize = 14;
+
+struct InfoSection {
+    header: &'static str,
+    rows: Vec<InfoRow>,
+}
+
+struct InfoRow {
+    label: String,
+    value: String,
+    ok: bool,
+    note: Option<&'static str>,
+}
+
+impl InfoRow {
+    fn new(
+        label: impl Into<String>,
+        value: impl Into<String>,
+        ok: bool,
+        note: Option<&'static str>,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            value: value.into(),
+            ok,
+            note,
+        }
+    }
+}
+
 /// Print a section header
 fn print_section_header(name: &str) {
     println!("{}", name.bright_white().bold());
@@ -406,195 +438,242 @@ fn print_section_header(name: &str) {
 
 /// Display information in table format
 fn display_table(info: &InfoData) {
-    display_guisu_section(&info.guisu);
-    display_build_section(info.build.as_ref());
-    display_system_section(&info.system);
-    display_git_section(&info.git);
-    display_age_section(&info.age);
-    display_bitwarden_section(&info.bitwarden);
-}
+    let sections = [
+        guisu_section(&info.guisu),
+        build_section(info.build.as_ref()),
+        system_section(&info.system),
+        git_section(&info.git),
+        age_section(&info.age),
+        bitwarden_section(&info.bitwarden),
+    ];
 
-/// Display guisu version and configuration
-fn display_guisu_section(guisu: &GuisuInfo) {
-    print_section_header("Guisu");
-    print_row("Version", &guisu.version, true, None);
-    print_row(
-        "Config",
-        &guisu.config,
-        guisu.config_exists,
-        (!guisu.config_exists).then_some(NOT_FOUND),
-    );
-    if let Some(ref editor) = guisu.editor {
-        print_row("Editor", editor, true, None);
-    }
-    println!();
-}
+    let label_width = table_label_width(&sections);
 
-/// Display build information (if present)
-fn display_build_section(build: Option<&BuildInfo>) {
-    if let Some(build) = build {
-        print_section_header("Build");
-        print_row("Rustc", &build.rustc, true, None);
-        if let Some(time) = build.timestamp.as_ref() {
-            print_row("Timestamp", time, true, None);
-        }
-        if let Some(sha) = build.git_sha.as_ref() {
-            print_row("Git SHA", sha, true, None);
+    for section in sections.iter().filter(|section| !section.rows.is_empty()) {
+        print_section_header(section.header);
+        for row in &section.rows {
+            print_row(row, label_width);
         }
         println!();
     }
 }
 
-/// Display system information
-fn display_system_section(system: &SystemInfo) {
-    print_section_header("System");
-    print_row("OS", &system.os, true, None);
-    print_row("Architecture", &system.architecture, true, None);
-    if let Some(kernel) = system.kernel.as_ref() {
-        print_row("Kernel", kernel, true, None);
-    }
-    println!();
+fn table_label_width(sections: &[InfoSection]) -> usize {
+    sections
+        .iter()
+        .flat_map(|section| section.rows.iter())
+        .map(|row| row.label.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(MIN_LABEL_WIDTH)
 }
 
-/// Display git repository information
-fn display_git_section(git: &GitInfo) {
+fn guisu_section(guisu: &GuisuInfo) -> InfoSection {
+    let note = if guisu.config_exists {
+        None
+    } else {
+        Some(NOT_FOUND)
+    };
+    let mut rows = vec![
+        InfoRow::new("Version", guisu.version.clone(), true, None),
+        InfoRow::new("Config", guisu.config.clone(), guisu.config_exists, note),
+    ];
+    if let Some(editor) = guisu.editor.as_ref() {
+        rows.push(InfoRow::new("Editor", editor.clone(), true, None));
+    }
+    InfoSection {
+        header: "Guisu",
+        rows,
+    }
+}
+
+fn build_section(build: Option<&BuildInfo>) -> InfoSection {
+    let mut rows = Vec::new();
+    if let Some(build) = build {
+        rows.push(InfoRow::new("Rustc", build.rustc.clone(), true, None));
+        if let Some(time) = build.timestamp.as_ref() {
+            rows.push(InfoRow::new("Timestamp", time.clone(), true, None));
+        }
+        if let Some(sha) = build.git_sha.as_ref() {
+            rows.push(InfoRow::new("Git SHA", sha.clone(), true, None));
+        }
+    }
+    InfoSection {
+        header: "Build",
+        rows,
+    }
+}
+
+fn system_section(system: &SystemInfo) -> InfoSection {
+    let mut rows = vec![
+        InfoRow::new("OS", system.os.clone(), true, None),
+        InfoRow::new("Architecture", system.architecture.clone(), true, None),
+    ];
+    if let Some(kernel) = system.kernel.as_ref() {
+        rows.push(InfoRow::new("Kernel", kernel.clone(), true, None));
+    }
+    InfoSection {
+        header: "System",
+        rows,
+    }
+}
+
+fn git_section(git: &GitInfo) -> InfoSection {
+    let mut rows = Vec::new();
     if git.version.is_some()
         || git.repository.is_some()
         || git.branch.is_some()
         || git.sha.is_some()
     {
-        print_section_header("Git");
-
         if let Some(version) = git.version {
-            print_row("Version", version, true, None);
+            rows.push(InfoRow::new("Version", version, true, None));
         }
-
         if let Some(repo) = git.repository.as_ref() {
-            print_row("Repository", repo, true, None);
+            rows.push(InfoRow::new("Repository", repo.clone(), true, None));
         }
-
         if let Some(branch) = git.branch.as_ref() {
-            print_row("Branch", branch, true, None);
+            rows.push(InfoRow::new("Branch", branch.clone(), true, None));
         }
-
         if let Some(sha) = git.sha.as_ref() {
-            let note = git.dirty.then_some(UNCOMMITTED_CHANGES);
-            print_row("SHA", sha, !git.dirty, note);
+            let note = if git.dirty {
+                Some(UNCOMMITTED_CHANGES)
+            } else {
+                None
+            };
+            rows.push(InfoRow::new("SHA", sha.clone(), !git.dirty, note));
         }
-
-        println!();
+    }
+    InfoSection {
+        header: "Git",
+        rows,
     }
 }
 
-/// Display age encryption information
-fn display_age_section(age: &AgeInfo) {
-    print_section_header("Age");
-
+fn age_section(age: &AgeInfo) -> InfoSection {
+    let mut rows = Vec::new();
     if let Some(version) = age.version {
-        print_row("Version", version, true, None);
+        rows.push(InfoRow::new("Version", version, true, None));
     }
-
-    display_age_identity_files(age);
-
-    print_row("Derive", &age.derive, true, None);
-
-    display_age_public_keys(&age.public_keys);
-
+    rows.extend(age_identity_rows(age));
+    rows.push(InfoRow::new("Derive", age.derive.clone(), true, None));
+    rows.extend(age_fingerprint_rows(&age.public_keys));
     if let Some(count) = age.recipient_count {
-        let recipients_str = format!("{count} keys");
-        print_row("Recipients", &recipients_str, true, None);
+        rows.push(InfoRow::new(
+            "Recipients",
+            format!("{count} keys"),
+            true,
+            None,
+        ));
     }
-
-    println!();
+    InfoSection {
+        header: "Age",
+        rows,
+    }
 }
 
-/// Display age identity files (single or multiple)
-fn display_age_identity_files(age: &AgeInfo) {
+fn age_identity_rows(age: &AgeInfo) -> Vec<InfoRow> {
     if age.identities.is_empty() {
-        print_row("Identity", NOT_CONFIGURED, false, None);
-        return;
+        return vec![InfoRow::new("Identity", NOT_CONFIGURED, false, None)];
     }
 
-    if age.identities.len() == 1 {
-        print_row(
+    if age.identities.len() == 1
+        && let Some(identity) = age.identities.first()
+    {
+        let note = if age.all_files_exist {
+            None
+        } else {
+            Some(SOME_FILES_NOT_FOUND)
+        };
+        return vec![InfoRow::new(
             "Identity",
-            age.identities
-                .first()
-                .map_or(NOT_CONFIGURED, String::as_str),
+            identity.clone(),
             age.all_files_exist,
-            (!age.all_files_exist).then_some(SOME_FILES_NOT_FOUND),
-        );
-    } else {
-        for (i, file) in age.identities.iter().enumerate() {
-            let label = if i == 0 { "Identities" } else { "" };
-            print_row(
-                label,
-                file,
-                age.all_files_exist,
-                (i == 0 && !age.all_files_exist).then_some(SOME_FILES_NOT_FOUND),
-            );
-        }
+            note,
+        )];
     }
+
+    age.identities
+        .iter()
+        .enumerate()
+        .map(|(index, file)| {
+            let label = if index == 0 { "Identities" } else { "" };
+            let note = if index == 0 && !age.all_files_exist {
+                Some(SOME_FILES_NOT_FOUND)
+            } else {
+                None
+            };
+            InfoRow::new(label, file.clone(), age.all_files_exist, note)
+        })
+        .collect()
 }
 
-/// Display age public keys
-fn display_age_public_keys(public_keys: &[String]) {
-    if !public_keys.is_empty() {
-        for (i, key) in public_keys.iter().enumerate() {
-            let label = if i == 0 {
+fn age_fingerprint_rows(public_keys: &[String]) -> Vec<InfoRow> {
+    public_keys
+        .iter()
+        .enumerate()
+        .map(|(index, key)| {
+            let label = if index == 0 {
                 if public_keys.len() == 1 {
-                    "Public key"
+                    "Fingerprint"
                 } else {
-                    "Public keys"
+                    "Fingerprints"
                 }
             } else {
                 ""
             };
-            print_row(label, key, true, None);
-        }
-    }
+            let fingerprint = key
+                .parse::<Recipient>()
+                .map_or_else(|_| key.clone(), |recipient| recipient.fingerprint());
+            InfoRow::new(label, fingerprint, true, None)
+        })
+        .collect()
 }
 
-/// Display bitwarden information
-fn display_bitwarden_section(bitwarden: &BitwardenInfo) {
-    if bitwarden.provider.is_some() || bitwarden.version.is_some() {
-        print_section_header("Bitwarden");
-        if let Some(provider) = bitwarden.provider.as_ref() {
-            print_row("Provider", provider, true, None);
-        }
-        if let Some(version) = bitwarden.version.as_ref() {
-            print_row("Version", version, true, None);
-        }
-        println!();
+fn bitwarden_section(bitwarden: &BitwardenInfo) -> InfoSection {
+    let mut rows = Vec::new();
+    if let Some(provider) = bitwarden.provider.as_ref() {
+        rows.push(InfoRow::new("Provider", provider.clone(), true, None));
+    }
+    if let Some(version) = bitwarden.version.as_ref() {
+        rows.push(InfoRow::new("Version", version.clone(), true, None));
+    }
+    InfoSection {
+        header: "Bitwarden",
+        rows,
     }
 }
 
 /// Print a single table row with status indicator
-fn print_row(label: &str, value: &str, ok: bool, note: Option<&str>) {
-    let symbol = if ok {
+fn print_row(row: &InfoRow, label_width: usize) {
+    let symbol = if row.ok {
         "✓".bright_green().to_string()
-    } else if note.is_some() {
+    } else if row.note.is_some() {
         "✗".bright_red().to_string()
     } else {
         "⚠".yellow().to_string()
     };
 
-    let formatted_value = if ok {
-        value.bright_white().to_string()
+    let formatted_value = if row.ok {
+        row.value.bright_white().to_string()
     } else {
-        value.dimmed().to_string()
+        row.value.dimmed().to_string()
     };
 
-    if let Some(note_text) = note {
+    if let Some(note_text) = row.note {
         println!(
-            "  {} {:14} {} {}",
+            "  {} {:width$} {} {}",
             symbol,
-            label,
+            row.label,
             formatted_value,
-            format!("({note_text})").dimmed()
+            format!("({note_text})").dimmed(),
+            width = label_width
         );
     } else {
-        println!("  {symbol} {label:14} {formatted_value}");
+        println!(
+            "  {symbol} {:width$} {formatted_value}",
+            row.label,
+            width = label_width
+        );
     }
 }
 
@@ -672,6 +751,27 @@ mod tests {
     use super::*;
 
     // Tests for InfoCommand
+
+    #[test]
+    fn table_label_width_keeps_minimum() {
+        let sections = vec![InfoSection {
+            header: "Test",
+            rows: vec![InfoRow::new("OS", "linux", true, None)],
+        }];
+        assert_eq!(table_label_width(&sections), MIN_LABEL_WIDTH);
+    }
+
+    #[test]
+    fn table_label_width_expands_for_long_labels() {
+        let sections = vec![InfoSection {
+            header: "Test",
+            rows: vec![InfoRow::new("A longer label", "value", true, None)],
+        }];
+        assert_eq!(
+            table_label_width(&sections),
+            "A longer label".chars().count()
+        );
+    }
 
     #[test]
     fn test_info_command_default() {

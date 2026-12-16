@@ -199,8 +199,12 @@ pub enum AgeCommands {
         output: Option<PathBuf>,
     },
 
-    /// Show the public key for the current identity
-    Show,
+    /// Show the public key fingerprint for the current identity
+    Show {
+        /// Print the complete public key instead of the fingerprint
+        #[arg(long)]
+        full: bool,
+    },
 
     /// Encrypt a value using inline encryption format
     ///
@@ -535,8 +539,8 @@ fn execute_command(command: Commands, context: &mut RuntimeContext) -> Result<Ex
                 AgeCommands::Generate { output } => {
                     cmd::age::generate(output, &context.config)?;
                 }
-                AgeCommands::Show => {
-                    cmd::age::show(&context.config)?;
+                AgeCommands::Show { full } => {
+                    cmd::age::show(&context.config, full)?;
                 }
                 AgeCommands::Encrypt {
                     value,

@@ -82,7 +82,7 @@ Ignore patterns from the `[ignore]` table and `.guisu/ignores.toml` are merged f
 guisu info --all
 ```
 
-`guisu info` prints the resolved configuration, the version, public keys, and a validation summary. Use `--json` for machine-readable output. There is no separate `guisu config get` / `guisu config set` subcommand — edit `.guisu.toml` directly.
+`guisu info` prints the resolved configuration, the version, public key fingerprints, and a validation summary. Use `--json` for machine-readable output. There is no separate `guisu config get` / `guisu config set` subcommand — edit `.guisu.toml` directly.
 
 ## See also
 

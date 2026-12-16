@@ -72,21 +72,29 @@ pub fn generate(output: Option<PathBuf>, config: &Config) -> Result<()> {
     println!("Generated new post-quantum age identity");
     println!("Private key saved to: {}", output_path.display());
     println!("\nPublic key: {public_key}");
+    println!("Fingerprint: {}", public_key.fingerprint());
     println!("\nKeep your private key secure!");
     println!("Share your public key with others to allow them to encrypt files for you.");
     Ok(())
 }
 
-/// Show configured age public keys.
+/// Show configured age public key fingerprints.
+///
+/// Pass `full` to print the complete keys instead.
 ///
 /// # Errors
 ///
 /// Returns an error if configured identities cannot be loaded.
-pub fn show(config: &Config) -> Result<()> {
+pub fn show(config: &Config, full: bool) -> Result<()> {
     let identities = config.age_identities()?;
     println!("Age public keys:");
     for (index, identity) in identities.iter().enumerate() {
-        println!("  {}: {}", index + 1, identity.to_public());
+        let recipient = identity.to_public();
+        if full {
+            println!("  {}: {}", index + 1, recipient);
+        } else {
+            println!("  {}: {}", index + 1, recipient.fingerprint());
+        }
     }
     Ok(())
 }

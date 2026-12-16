@@ -1,7 +1,9 @@
 //! Post-quantum recipient types for age encryption.
 
 use age::pq;
+use sha2::{Digest, Sha256};
 use std::fmt;
+use std::fmt::Write as _;
 use std::str::FromStr;
 
 /// A post-quantum recipient for age encryption.
@@ -26,6 +28,21 @@ impl Recipient {
     #[must_use]
     pub fn from_pq(recipient: pq::Recipient) -> Self {
         Self::Pq(recipient)
+    }
+
+    /// Return a short fingerprint for this recipient.
+    ///
+    /// The fingerprint is the first 16 hex characters of the SHA-256 hash of
+    /// the canonical recipient string. Displaying it keeps terminal output
+    /// readable; the full key is still required to encrypt.
+    #[must_use]
+    pub fn fingerprint(&self) -> String {
+        let digest = Sha256::digest(self.to_string().as_bytes());
+        let mut fingerprint = String::with_capacity(16);
+        for byte in digest.iter().take(8) {
+            let _ = write!(fingerprint, "{byte:02x}");
+        }
+        fingerprint
     }
 }
 
@@ -71,6 +88,16 @@ mod tests {
         assert!(matches!(parsed, Recipient::Pq(_)));
         assert_eq!(parsed.to_string(), encoded);
         assert!(encoded.starts_with("age1pq"));
+    }
+
+    #[test]
+    fn pq_recipient_fingerprint_is_short_and_stable() {
+        let recipient = Identity::generate().to_public();
+        let fingerprint = recipient.fingerprint();
+        assert_eq!(fingerprint.len(), 16);
+        assert!(fingerprint.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(fingerprint, recipient.fingerprint());
+        assert_ne!(fingerprint, Identity::generate().to_public().fingerprint());
     }
 
     #[test]

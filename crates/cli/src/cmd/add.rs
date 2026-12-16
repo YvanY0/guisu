@@ -544,7 +544,7 @@ fn validate_encryption_config(config: &Config) -> Result<()> {
                     ]\n\
                  \n\
                  Generate age key with: guisu age generate\n\
-                 Get your public key with: guisu age show"
+                 Get your public key with: guisu age show --full"
             );
         }
 
@@ -600,7 +600,7 @@ fn encrypt_content(content: &[u8], config: &Config) -> Result<Vec<u8>> {
                     ]\n\
                  \n\
                  Generate age key with: guisu age generate\n\
-                 Get your public key with: guisu age show"
+                 Get your public key with: guisu age show --full"
             );
         }
 

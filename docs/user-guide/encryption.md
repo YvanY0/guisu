@@ -17,7 +17,11 @@ guisu age generate
 This writes a post-quantum age identity to the identity configured in
 `.guisu.toml` (`[age] identity`), or to `~/.config/guisu/key.txt` (the
 default config directory) when no identity is configured, and prints the PQ
-recipient. Pass `-o PATH` to write elsewhere.
+recipient and its short fingerprint. Pass `-o PATH` to write elsewhere.
+
+`guisu age show` prints a short fingerprint for each configured identity.
+Pass `--full` to print the complete public keys, which is what you need when
+sharing a recipient with another machine.
 
 The default location is optional. If `~/.config/guisu/key.txt` does not
 exist, guisu simply has no identity, which is the normal state for a

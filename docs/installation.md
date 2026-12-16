@@ -73,7 +73,7 @@ guisu --version
 guisu info
 ```
 
-The `info` command prints the resolved source directory, working tree, and destination directory so you can confirm Guisu sees your repository correctly. Add `--all` for build info, version, public keys, and configuration; add `--json` for machine-readable output.
+The `info` command prints the resolved source directory, working tree, and destination directory so you can confirm Guisu sees your repository correctly. Add `--all` for build info, version, public key fingerprints, and configuration; add `--json` for machine-readable output.
 
 !!! tip "Check the source dir"
 

@@ -219,7 +219,7 @@ repository, branch, remote, and dirty tracked files; and hook loading.
 guisu info [FLAGS]
 ```
 
-Print the resolved source directory, working tree, destination directory, and version. With `--all`, also print build info, public keys, and configuration. With `--json`, machine-readable.
+Print the resolved source directory, working tree, destination directory, and version. With `--all`, also print build info, public key fingerprints, and configuration. With `--json`, machine-readable.
 
 > [!TIP]
 > **Use info for first-time setup debugging**
@@ -338,7 +338,7 @@ pull-then-forget workflows.
 | Subcommand | Purpose |
 | --- | --- |
 | `guisu age generate [-o FILE]` | Create a new post-quantum age identity (default: the identity configured in `.guisu.toml`, else `~/.config/guisu/key.txt`). Existing keys are never overwritten. |
-| `guisu age show` | Print the public key for the current identity. |
+| `guisu age show [--full]` | Print a short fingerprint for each configured identity. `--full` prints the complete public keys. |
 | `guisu age encrypt [VALUE]` | Encrypt a value to the inline `age:base64,...` format. |
 | `guisu age decrypt VALUE` | Decrypt an inline-encrypted value. |
 | `guisu age migrate --to NEW` | Re-encrypt `.age` files and inline values from configured post-quantum identities to a new post-quantum identity. |
