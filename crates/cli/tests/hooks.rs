@@ -14,10 +14,13 @@ use assert_cmd::Command;
 use pretty_assertions::assert_eq;
 use serial_test::serial;
 use std::fs;
-use std::path::Path;
 use tempfile::TempDir;
 
+#[cfg(unix)]
+use std::path::Path;
+
 /// Write the minimal configuration the CLI expects in the source directory.
+#[cfg(unix)]
 fn write_config(source: &Path) {
     fs::write(
         source.join(".guisu.toml"),

@@ -723,17 +723,17 @@ impl SourceState {
                 match kind {
                     WalkedKind::File => {
                         // Parse attributes from filename
-                        let metadata = std::fs::metadata(path).map_err(|e| Error::FileRead {
-                            path: root
-                                .join(&source_rel_path.to_rel_path())
-                                .as_path()
-                                .to_path_buf(),
-                            source: e,
-                        })?;
-
                         #[cfg(unix)]
                         let permissions = {
                             use std::os::unix::fs::PermissionsExt;
+                            let metadata =
+                                std::fs::metadata(path).map_err(|e| Error::FileRead {
+                                    path: root
+                                        .join(&source_rel_path.to_rel_path())
+                                        .as_path()
+                                        .to_path_buf(),
+                                    source: e,
+                                })?;
                             Some(metadata.permissions().mode())
                         };
 
@@ -757,15 +757,14 @@ impl SourceState {
                     WalkedKind::Directory => {
                         // Directories don't carry template/encryption attributes
                         // and keep their original name.
-                        let metadata =
-                            std::fs::symlink_metadata(path).map_err(|e| Error::Metadata {
-                                path: path.clone(),
-                                source: e,
-                            })?;
-
                         #[cfg(unix)]
                         let mode = {
                             use std::os::unix::fs::PermissionsExt;
+                            let metadata =
+                                std::fs::symlink_metadata(path).map_err(|e| Error::Metadata {
+                                    path: path.clone(),
+                                    source: e,
+                                })?;
                             Some(metadata.permissions().mode())
                         };
 

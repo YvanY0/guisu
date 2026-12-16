@@ -13,6 +13,7 @@ use crate::ui::{DiffFormat, DiffViewer};
 use guisu_config::Config;
 
 // File permission constants
+#[cfg(unix)]
 const PERM_MASK: u32 = 0o7777; // Permission bits mask (rwxrwxrwx)
 
 /// The diff viewer used by the review prompt.
@@ -301,6 +302,10 @@ impl ConflictHandler {
     }
 
     /// Show a diff between target and actual states
+    #[cfg_attr(
+        not(unix),
+        expect(unused_variables, reason = "mode diff display only applies on Unix")
+    )]
     fn show_diff(&self, entry: &TargetEntry, dest_abs: &AbsPath) -> Result<()> {
         let TargetEntry::File {
             content: target_content,

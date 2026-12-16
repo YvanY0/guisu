@@ -105,6 +105,10 @@ pub fn matches_dest(
 /// Returns an error only for unexpected I/O / decrypt failures, not for the
 /// "files differ" case (which is reported as `MatchResult::Modified`).
 #[allow(clippy::too_many_lines)]
+#[cfg_attr(
+    not(unix),
+    expect(unused_variables, reason = "mode comparison only applies on Unix")
+)]
 pub fn matches_dest_content(
     entry: &TargetEntry,
     dest_path: &AbsPath,
@@ -283,14 +287,18 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
-    use guisu_core::path::RelPath;
     use tempfile::TempDir;
 
+    #[cfg(unix)]
+    use guisu_core::path::RelPath;
+
+    #[cfg(unix)]
     fn abs_temp(temp: &TempDir) -> AbsPath {
         AbsPath::new(fs::canonicalize(temp.path()).expect("canonicalize temp dir"))
             .expect("absolute path")
     }
 
+    #[cfg(unix)]
     fn rel(name: &str) -> RelPath {
         RelPath::new(std::path::PathBuf::from(name)).expect("relative path")
     }

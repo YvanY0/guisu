@@ -26,6 +26,7 @@ use crate::utils::filter::path_matches_any_filter;
 use crate::utils::path::{SourceDirExt, resolve_remove_path};
 
 // File permission constants
+#[cfg(unix)]
 const DEFAULT_SECURE_MODE: u32 = 0o600; // Default secure file mode (rw-------)
 
 /// Type alias for batch entry state data (path, content, mode)
@@ -837,6 +838,10 @@ impl Command for ApplyCommand {
 
 /// Apply a single target entry to the destination
 #[allow(clippy::too_many_lines)]
+#[cfg_attr(
+    not(unix),
+    expect(unused_variables, reason = "mode handling only applies on Unix")
+)]
 fn apply_target_entry(
     entry: &TargetEntry,
     dest_path: &AbsPath,

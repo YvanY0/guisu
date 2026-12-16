@@ -2,13 +2,20 @@
 //!
 //! Loads hook definitions from the .guisu/hooks directory structure.
 
-use super::config::{Hook, HookCollections, HookMode};
+use super::config::{Hook, HookCollections};
 use super::script::is_template_script;
-use super::types::HookName;
 use guisu_core::{Error, Result};
-use indexmap::IndexMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+// Executable-file loading is Unix-only; the tests cover `HookMode` on
+// every platform.
+#[cfg(any(unix, test))]
+use super::config::HookMode;
+#[cfg(unix)]
+use super::types::HookName;
+#[cfg(unix)]
+use indexmap::IndexMap;
 
 /// Discover and load hooks from the hooks directory
 pub struct HookLoader {
@@ -162,11 +169,6 @@ impl HookLoader {
 
     /// Load hooks from a single file
     fn load_hook_file(&self, path: &Path, base_order: i32) -> Result<Vec<Hook>> {
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("unknown");
-
         // Get the extension
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
 
@@ -179,6 +181,10 @@ impl HookLoader {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("unknown");
             if let Ok(metadata) = fs::metadata(path) {
                 let permissions = metadata.permissions();
                 if permissions.mode() & 0o111 != 0 {

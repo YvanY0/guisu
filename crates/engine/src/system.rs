@@ -109,6 +109,10 @@ impl System for RealSystem {
         })
     }
 
+    #[cfg_attr(
+        not(unix),
+        expect(unused_variables, reason = "permission modes only apply on Unix")
+    )]
     fn write_file(&self, path: &AbsPath, content: &[u8], mode: Option<u32>) -> Result<()> {
         // Create parent directories if needed
         if let Some(parent) = path.parent() {
@@ -135,6 +139,10 @@ impl System for RealSystem {
         Ok(())
     }
 
+    #[cfg_attr(
+        not(unix),
+        expect(unused_variables, reason = "permission modes only apply on Unix")
+    )]
     fn create_dir(&self, path: &AbsPath, mode: Option<u32>) -> Result<()> {
         fs::create_dir(path.as_path()).map_err(|e| Error::DirectoryCreate {
             path: path.as_path().to_path_buf(),
@@ -157,6 +165,10 @@ impl System for RealSystem {
         Ok(())
     }
 
+    #[cfg_attr(
+        not(unix),
+        expect(unused_variables, reason = "permission modes only apply on Unix")
+    )]
     fn create_dir_all(&self, path: &AbsPath, mode: Option<u32>) -> Result<()> {
         fs::create_dir_all(path.as_path()).map_err(|e| Error::DirectoryCreate {
             path: path.as_path().to_path_buf(),
