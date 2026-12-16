@@ -1273,11 +1273,14 @@ name = "Test User"
         let temp_dir = TempDir::new().unwrap();
         let base = temp_dir.path();
 
+        #[cfg(unix)]
         let path = PathBuf::from("/absolute/path");
+        #[cfg(windows)]
+        let path = PathBuf::from("C:\\absolute\\path");
         let resolved = Config::resolve_path(&path, base);
 
         // Absolute paths should remain unchanged
-        assert_eq!(resolved, PathBuf::from("/absolute/path"));
+        assert_eq!(resolved, path);
     }
 
     #[test]

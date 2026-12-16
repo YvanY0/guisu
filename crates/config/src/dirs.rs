@@ -199,6 +199,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn test_default_age_identity_is_not_in_data_dir() {
         let data = data_dir();
