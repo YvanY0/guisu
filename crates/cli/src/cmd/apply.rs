@@ -356,6 +356,13 @@ fn apply_one_declared_mode(
 /// or symlinked parents pointing outside it) are rejected, mirroring the
 /// remove-directive safety checks. A declared symlink is skipped without
 /// error: its mode belongs to its target, not to the link.
+#[cfg_attr(
+    not(unix),
+    expect(
+        unused_mut,
+        reason = "backup is only reborrowed mutably in the Unix branch"
+    )
+)]
 fn apply_declared_modes(
     metadata: &guisu_engine::state::Metadata,
     dest_root: &AbsPath,
@@ -368,8 +375,10 @@ fn apply_declared_modes(
         // Mode bits are a Unix concept; on other platforms the declarations
         // are accepted but have nothing to act on. Validate them anyway so
         // a typo is still reported.
-        metadata.mode.iter()?;
-        let _ = (dry_run, stats, backup, dest_root);
+        for (declared, _) in metadata.mode.iter()? {
+            resolve_declared_path(dest_root, declared)?;
+        }
+        let _ = (dry_run, stats, backup);
         return Ok(());
     }
     #[cfg(unix)]
