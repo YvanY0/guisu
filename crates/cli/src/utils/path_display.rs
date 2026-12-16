@@ -97,14 +97,14 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
-    fn formatter_under_tmp() -> PathFormatter {
-        let root = AbsPath::new(std::path::PathBuf::from("/tmp")).expect("/tmp is absolute");
-        PathFormatter::new(&root)
+    fn formatter_under_tmp() -> (PathFormatter, AbsPath) {
+        let root = AbsPath::new(std::env::temp_dir()).expect("temp dir is absolute");
+        (PathFormatter::new(&root), root)
     }
 
     #[test]
     fn relative_returns_bare_target_path() {
-        let formatter = formatter_under_tmp();
+        let (formatter, _) = formatter_under_tmp();
         let rel = RelPath::new(std::path::PathBuf::from("foo/bar/baz")).unwrap();
         let out = formatter.display(PathDisplayStyle::Relative, &rel);
         assert_eq!(out, "foo/bar/baz");
@@ -112,10 +112,10 @@ mod tests {
 
     #[test]
     fn relative_does_not_consult_dest_root() {
-        // Even when the dest_root is `/tmp`, Relative should still emit
+        // Even with an absolute dest_root, Relative should still emit
         // just the target path. (This guards against a regression where
         // Relative accidentally joins dest_root.)
-        let formatter = formatter_under_tmp();
+        let (formatter, _) = formatter_under_tmp();
         let rel = RelPath::new(std::path::PathBuf::from("foo")).unwrap();
         let out = formatter.display(PathDisplayStyle::Relative, &rel);
         assert_eq!(out, "foo");
@@ -123,7 +123,7 @@ mod tests {
 
     #[test]
     fn diff_header_old_uses_relative_path() {
-        let formatter = formatter_under_tmp();
+        let (formatter, _) = formatter_under_tmp();
         let rel = RelPath::new(std::path::PathBuf::from("foo/bar/baz")).unwrap();
         let out = formatter.display(
             PathDisplayStyle::DiffHeader {
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn diff_header_new_uses_relative_path() {
-        let formatter = formatter_under_tmp();
+        let (formatter, _) = formatter_under_tmp();
         let rel = RelPath::new(std::path::PathBuf::from("foo/bar/baz")).unwrap();
         let out = formatter.display(
             PathDisplayStyle::DiffHeader {
@@ -149,15 +149,16 @@ mod tests {
 
     #[test]
     fn absolute_joins_dest_root() {
-        let formatter = formatter_under_tmp();
+        let (formatter, root) = formatter_under_tmp();
         let rel = RelPath::new(std::path::PathBuf::from("foo/bar/baz")).unwrap();
         let out = formatter.display(PathDisplayStyle::Absolute, &rel);
-        assert_eq!(out, "/tmp/foo/bar/baz");
+        let expected = root.as_path().join("foo/bar/baz");
+        assert_eq!(out, expected.to_string_lossy().into_owned());
     }
 
     #[test]
     fn source_relative_prefixes_root_entry() {
-        let formatter = formatter_under_tmp();
+        let (formatter, _) = formatter_under_tmp();
         let rel = RelPath::new(std::path::PathBuf::from("foo/bar/baz")).unwrap();
         let out = formatter.display(
             PathDisplayStyle::SourceRelative {
@@ -172,7 +173,7 @@ mod tests {
     fn root_entry_is_compile_time_supplied_to_source_relative() {
         // Guard against a regression where SourceRelative might ignore its
         // `root_entry` argument and hard-code something like "root".
-        let formatter = formatter_under_tmp();
+        let (formatter, _) = formatter_under_tmp();
         let rel = RelPath::new(std::path::PathBuf::from("foo")).unwrap();
         let out = formatter.display(
             PathDisplayStyle::SourceRelative {

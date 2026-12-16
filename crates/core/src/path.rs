@@ -10,7 +10,7 @@
 //!
 //! # Examples
 //!
-//! ```
+//! ```no_run
 //! use guisu_core::path::{AbsPath, RelPath};
 //! use std::path::PathBuf;
 //!
@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 ///
 /// # Examples
 ///
-/// ```
+/// ```no_run
 /// use guisu_core::path::AbsPath;
 /// use std::path::PathBuf;
 ///
@@ -78,7 +78,7 @@ impl AbsPath {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// use guisu_core::path::AbsPath;
     /// use std::path::PathBuf;
     ///
@@ -126,7 +126,7 @@ impl AbsPath {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// use guisu_core::path::{AbsPath, RelPath};
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -158,7 +158,7 @@ impl AbsPath {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// use guisu_core::path::{AbsPath, RelPath};
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -484,10 +484,22 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
+    /// A portable absolute fixture path rooted in the system temp
+    /// directory, built from the same segments as the Unix fixture it
+    /// replaces so the tests also pass on Windows.
+    fn fixture(segments: &[&str]) -> PathBuf {
+        let mut buf = std::env::temp_dir();
+        for segment in segments {
+            buf.push(segment);
+        }
+        buf
+    }
+
     #[test]
     fn test_abspath_new_valid() {
-        let abs = AbsPath::new("/home/user".into()).expect("Should be valid");
-        assert_eq!(abs.as_path(), Path::new("/home/user"));
+        let buf = fixture(&["home", "user"]);
+        let abs = AbsPath::new(buf.clone()).expect("Should be valid");
+        assert_eq!(abs.as_path(), buf.as_path());
     }
 
     #[test]
@@ -498,44 +510,51 @@ mod tests {
 
     #[test]
     fn test_abspath_from_path() {
-        let path = Path::new("/tmp");
-        let abs = AbsPath::from_path(path).expect("Should be valid");
-        assert_eq!(abs.as_path(), path);
+        let path = std::env::temp_dir();
+        let abs = AbsPath::from_path(&path).expect("Should be valid");
+        assert_eq!(abs.as_path(), path.as_path());
     }
 
     #[test]
     fn test_abspath_into_path_buf() {
-        let abs = AbsPath::new("/home/user".into()).unwrap();
+        let buf = fixture(&["home", "user"]);
+        let abs = AbsPath::new(buf.clone()).unwrap();
         let path_buf = abs.into_path_buf();
-        assert_eq!(path_buf, PathBuf::from("/home/user"));
+        assert_eq!(path_buf, buf);
     }
 
     #[test]
     fn test_abspath_join() {
-        let base = AbsPath::new("/home/user".into()).unwrap();
+        let base = AbsPath::new(fixture(&["home", "user"])).unwrap();
         let rel = RelPath::new(".config/nvim".into()).unwrap();
 
         let joined = base.join(&rel);
-        assert_eq!(joined.as_path(), Path::new("/home/user/.config/nvim"));
+        let expected = fixture(&["home", "user"]).join(".config/nvim");
+        assert_eq!(joined.as_path(), expected.as_path());
     }
 
     #[test]
     fn test_abspath_parent() {
-        let abs = AbsPath::new("/home/user/documents".into()).unwrap();
+        let abs = AbsPath::new(fixture(&["home", "user", "documents"])).unwrap();
         let parent = abs.parent().expect("Should have parent");
-        assert_eq!(parent.as_path(), Path::new("/home/user"));
+        let expected = fixture(&["home", "user"]);
+        assert_eq!(parent.as_path(), expected.as_path());
     }
 
     #[test]
     fn test_abspath_root_parent() {
-        let abs = AbsPath::new("/".into()).unwrap();
+        #[cfg(unix)]
+        let root = PathBuf::from("/");
+        #[cfg(windows)]
+        let root = PathBuf::from("C:\\");
+        let abs = AbsPath::new(root).unwrap();
         assert!(abs.parent().is_none());
     }
 
     #[test]
     fn test_abspath_strip_prefix() {
-        let full = AbsPath::new("/home/user/.config/nvim/init.lua".into()).unwrap();
-        let base = AbsPath::new("/home/user".into()).unwrap();
+        let base = AbsPath::new(fixture(&["home", "user"])).unwrap();
+        let full = AbsPath::new(fixture(&["home", "user"]).join(".config/nvim/init.lua")).unwrap();
 
         let rel = full.strip_prefix(&base).expect("Should strip prefix");
         assert_eq!(rel.as_path(), Path::new(".config/nvim/init.lua"));
@@ -543,8 +562,8 @@ mod tests {
 
     #[test]
     fn test_abspath_strip_prefix_not_prefix() {
-        let path = AbsPath::new("/home/user/file.txt".into()).unwrap();
-        let not_prefix = AbsPath::new("/var/log".into()).unwrap();
+        let path = AbsPath::new(fixture(&["home", "user"]).join("file.txt")).unwrap();
+        let not_prefix = AbsPath::new(fixture(&["var", "log"])).unwrap();
 
         let result = path.strip_prefix(&not_prefix);
         assert!(result.is_err());
@@ -552,33 +571,33 @@ mod tests {
 
     #[test]
     fn test_abspath_file_name() {
-        let abs = AbsPath::new("/home/user/document.txt".into()).unwrap();
+        let abs = AbsPath::new(fixture(&["home", "user"]).join("document.txt")).unwrap();
         assert_eq!(abs.file_name(), Some("document.txt"));
     }
 
     #[test]
     fn test_abspath_file_name_directory() {
-        let abs = AbsPath::new("/home/user".into()).unwrap();
+        let abs = AbsPath::new(fixture(&["home", "user"])).unwrap();
         assert_eq!(abs.file_name(), Some("user"));
     }
 
     #[test]
     fn test_abspath_exists() {
-        let root = AbsPath::new("/".into()).unwrap();
+        let root = AbsPath::new(std::env::temp_dir()).unwrap();
         assert!(root.exists());
     }
 
     #[test]
     fn test_abspath_is_dir() {
-        let root = AbsPath::new("/".into()).unwrap();
+        let root = AbsPath::new(std::env::temp_dir()).unwrap();
         assert!(root.is_dir());
     }
 
     #[test]
     fn test_abspath_equality() {
-        let abs1 = AbsPath::new("/home/user".into()).unwrap();
-        let abs2 = AbsPath::new("/home/user".into()).unwrap();
-        let abs3 = AbsPath::new("/var/log".into()).unwrap();
+        let abs1 = AbsPath::new(fixture(&["home", "user"])).unwrap();
+        let abs2 = AbsPath::new(fixture(&["home", "user"])).unwrap();
+        let abs3 = AbsPath::new(fixture(&["var", "log"])).unwrap();
 
         assert_eq!(abs1, abs2);
         assert_ne!(abs1, abs3);
@@ -586,7 +605,7 @@ mod tests {
 
     #[test]
     fn test_abspath_clone() {
-        let abs = AbsPath::new("/home/user".into()).unwrap();
+        let abs = AbsPath::new(fixture(&["home", "user"])).unwrap();
         let cloned = abs.clone();
         assert_eq!(abs, cloned);
     }
@@ -599,7 +618,11 @@ mod tests {
 
     #[test]
     fn test_relpath_new_invalid_absolute() {
-        let result = RelPath::new("/absolute/path".into());
+        #[cfg(unix)]
+        let path = PathBuf::from("/absolute/path");
+        #[cfg(windows)]
+        let path = PathBuf::from("C:\\absolute\\path");
+        let result = RelPath::new(path);
         assert!(result.is_err());
     }
 
@@ -674,7 +697,11 @@ mod tests {
 
     #[test]
     fn test_sourcerelpath_new_invalid_absolute() {
-        let result = SourceRelPath::new("/absolute/path".into());
+        #[cfg(unix)]
+        let path = PathBuf::from("/absolute/path");
+        #[cfg(windows)]
+        let path = PathBuf::from("C:\\absolute\\path");
+        let result = SourceRelPath::new(path);
         assert!(result.is_err());
     }
 
@@ -726,7 +753,7 @@ mod tests {
 
     #[test]
     fn test_abspath_serde_roundtrip() {
-        let abs = AbsPath::new("/home/user".into()).unwrap();
+        let abs = AbsPath::new(fixture(&["home", "user"])).unwrap();
 
         let json = serde_json::to_string(&abs).expect("Serialize failed");
         let deserialized: AbsPath = serde_json::from_str(&json).expect("Deserialize failed");
@@ -815,20 +842,22 @@ mod tests {
 
     #[test]
     fn test_abspath_display() {
-        let abs = AbsPath::new("/home/user/file.txt".into()).unwrap();
+        let expected = fixture(&["home", "user"]).join("file.txt");
+        let abs = AbsPath::new(expected.clone()).unwrap();
         let display = format!("{abs:?}");
-        assert!(display.contains("/home/user/file.txt"));
+        assert!(display.contains(&expected.to_string_lossy().into_owned()));
     }
 
     #[test]
     fn test_multiple_join_operations() {
-        let base = AbsPath::new("/home".into()).unwrap();
+        let base = AbsPath::new(fixture(&["home"])).unwrap();
         let rel1 = RelPath::new("user".into()).unwrap();
         let rel2 = RelPath::new(".config".into()).unwrap();
         let rel3 = RelPath::new("nvim".into()).unwrap();
 
         let result = base.join(&rel1).join(&rel2).join(&rel3);
-        assert_eq!(result.as_path(), Path::new("/home/user/.config/nvim"));
+        let expected = fixture(&["home"]).join("user").join(".config").join("nvim");
+        assert_eq!(result.as_path(), expected.as_path());
     }
 
     #[test]
@@ -898,9 +927,10 @@ mod tests {
 
     #[test]
     fn test_abspath_as_ref() {
-        let abs = AbsPath::new("/home/user".into()).unwrap();
+        let buf = fixture(&["home", "user"]);
+        let abs = AbsPath::new(buf.clone()).unwrap();
         let path_ref: &Path = abs.as_ref();
-        assert_eq!(path_ref, Path::new("/home/user"));
+        assert_eq!(path_ref, buf.as_path());
     }
 
     #[test]
@@ -919,9 +949,10 @@ mod tests {
 
     #[test]
     fn test_abspath_display_trait() {
-        let abs = AbsPath::new("/home/user/file.txt".into()).unwrap();
+        let expected = fixture(&["home", "user"]).join("file.txt");
+        let abs = AbsPath::new(expected.clone()).unwrap();
         let display = abs.to_string();
-        assert!(display.contains("/home/user/file.txt"));
+        assert!(display.contains(&expected.to_string_lossy().into_owned()));
     }
 
     #[test]

@@ -408,7 +408,8 @@ mod tests {
     use super::*;
 
     fn abs(s: &str) -> AbsPath {
-        AbsPath::new(std::path::PathBuf::from(s)).unwrap()
+        AbsPath::new(std::env::temp_dir().join(s.trim_start_matches('/')))
+            .expect("temp dir is absolute")
     }
 
     #[test]

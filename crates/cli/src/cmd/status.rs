@@ -387,7 +387,7 @@ mod format_display_path_tests {
     use super::*;
 
     fn dest_root() -> AbsPath {
-        AbsPath::new(std::path::PathBuf::from("/home/user/.config")).unwrap()
+        AbsPath::new(std::env::temp_dir().join("guisu-status-test")).unwrap()
     }
 
     #[test]
@@ -400,8 +400,10 @@ mod format_display_path_tests {
     #[test]
     fn absolute_paths_flag_emits_full_destination_path() {
         let rel = RelPath::new(std::path::PathBuf::from("foo/bar")).unwrap();
-        let out = format_display_path(&dest_root(), &rel, true);
-        assert_eq!(out, "/home/user/.config/foo/bar");
+        let root = dest_root();
+        let out = format_display_path(&root, &rel, true);
+        let expected = root.as_path().join("foo/bar");
+        assert_eq!(out, expected.to_string_lossy().into_owned());
     }
 }
 

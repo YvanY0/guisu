@@ -493,7 +493,8 @@ mod tests {
         let attrs = FileAttributes::new();
         let template_context = serde_json::json!({});
 
-        let abs_path = AbsPath::new("/nonexistent/file.txt".into()).unwrap();
+        let abs_path =
+            AbsPath::new(std::env::temp_dir().join("nonexistent").join("file.txt")).unwrap();
         let result = processor.process_file(&abs_path, &attrs, &template_context);
 
         assert!(result.is_err());

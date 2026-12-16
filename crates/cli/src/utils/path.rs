@@ -179,23 +179,24 @@ mod tests {
         assert_eq!(source.hooks_dir(), Path::new("dotfiles/.guisu/hooks"));
     }
 
-    fn dest_root(path: &str) -> AbsPath {
-        AbsPath::new(PathBuf::from(path)).unwrap()
+    fn dest_root() -> AbsPath {
+        AbsPath::new(std::env::temp_dir().join("custom").join("dest")).unwrap()
     }
 
     #[test]
     fn resolve_declared_path_treats_tilde_as_dest_root_relative() {
-        let root = dest_root("/custom/dest");
+        let root = dest_root();
         let resolved = resolve_declared_path(&root, "~/.cache/foo").unwrap();
-        assert_eq!(resolved.as_path(), Path::new("/custom/dest/.cache/foo"));
+        let expected = root.as_path().join(".cache/foo");
+        assert_eq!(resolved.as_path(), expected.as_path());
 
         let resolved = resolve_declared_path(&root, ".cache/foo").unwrap();
-        assert_eq!(resolved.as_path(), Path::new("/custom/dest/.cache/foo"));
+        assert_eq!(resolved.as_path(), expected.as_path());
     }
 
     #[test]
     fn resolve_declared_path_rejects_empty_and_bare_tilde() {
-        let root = dest_root("/custom/dest");
+        let root = dest_root();
         for declared in ["", "~", "~/", "~//"] {
             assert!(
                 resolve_declared_path(&root, declared).is_err(),
@@ -206,14 +207,14 @@ mod tests {
 
     #[test]
     fn resolve_declared_path_rejects_absolute_paths() {
-        let root = dest_root("/custom/dest");
+        let root = dest_root();
         let err = resolve_declared_path(&root, "/etc/passwd").unwrap_err();
         assert!(err.to_string().contains("is absolute"));
     }
 
     #[test]
     fn resolve_declared_path_rejects_traversal() {
-        let root = dest_root("/custom/dest");
+        let root = dest_root();
         for declared in [
             "../escape",
             "a/../../escape",
@@ -229,7 +230,7 @@ mod tests {
 
     #[test]
     fn resolve_declared_path_rejects_dot_only() {
-        let root = dest_root("/custom/dest");
+        let root = dest_root();
         for declared in [".", "./", "~/."] {
             assert!(resolve_declared_path(&root, declared).is_err());
         }

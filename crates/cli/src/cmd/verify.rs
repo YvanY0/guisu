@@ -489,18 +489,20 @@ mod tests {
     /// that escape `dest_root`.
     #[test]
     fn strip_dest_root_strips_prefix() {
-        let dest_root = AbsPath::new("/home/user".into()).expect("abs");
+        let dest_root = AbsPath::new(std::env::temp_dir().join("guisu-user")).expect("abs");
 
         // Relative path is returned as-is.
         let rel = strip_dest_root(Path::new(".bashrc"), &dest_root).expect("ok");
         assert_eq!(rel, PathBuf::from(".bashrc"));
 
         // Absolute path that is a strict descendant of dest_root.
-        let abs = strip_dest_root(Path::new("/home/user/foo/bar"), &dest_root).expect("ok");
+        let abs_path = dest_root.as_path().join("foo/bar");
+        let abs = strip_dest_root(&abs_path, &dest_root).expect("ok");
         assert_eq!(abs, PathBuf::from("foo/bar"));
 
         // Absolute path outside dest_root is rejected.
-        let err = strip_dest_root(Path::new("/etc/passwd"), &dest_root).expect_err("must reject");
+        let outside = std::env::temp_dir().join("guisu-outside");
+        let err = strip_dest_root(&outside, &dest_root).expect_err("must reject");
         assert!(err.to_string().contains("outside the destination root"));
     }
 
@@ -553,7 +555,7 @@ mod tests {
     /// argument also matches declared remove paths beneath it.
     #[test]
     fn matches_wanted_remove_path_strips_tilde_and_matches_descendants() {
-        let root = AbsPath::new("/home/user".into()).expect("abs");
+        let root = AbsPath::new(std::env::temp_dir().join("guisu-user")).expect("abs");
         let wanted = vec![rel(".cache/foo")];
         assert!(matches_wanted_remove_path(&wanted, &root, "~/.cache/foo"));
         assert!(matches_wanted_remove_path(&wanted, &root, ".cache/foo"));

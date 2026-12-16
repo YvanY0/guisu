@@ -2039,7 +2039,7 @@ mod tests {
     /// worth the dep.
     #[test]
     fn test_no_matching_files_message_always_emitted() {
-        let src = include_str!("apply.rs");
+        let src = include_str!("apply.rs").replace("\r\n", "\n");
         let window_before = |needle: &str| -> &str {
             let idx = src
                 .find(needle)
@@ -2062,7 +2062,7 @@ mod tests {
     /// Progress spinners remain suppressed for a named target.
     #[test]
     fn test_named_target_gates_remain_on_spinners() {
-        let src = include_str!("apply.rs");
+        let src = include_str!("apply.rs").replace("\r\n", "\n");
         for needle in [
             "create_spinner(\"Reading source state...\")",
             "Processing templates and encrypted files...",
@@ -2086,7 +2086,7 @@ mod tests {
     /// consciously decides where the new variant belongs.
     #[test]
     fn test_entry_needs_update_uses_exhaustive_match() {
-        let src = include_str!("apply.rs");
+        let src = include_str!("apply.rs").replace("\r\n", "\n");
         // Locate the function body — find the definition line and walk
         // forward to its closing `}`.
         let def_idx = src
