@@ -796,7 +796,11 @@ mod tests {
 
     #[test]
     fn test_relpath_deserialize_rejects_an_absolute_path() {
-        let result = serde_json::from_str::<RelPath>("\"/absolute/path\"");
+        #[cfg(unix)]
+        let json = "\"/absolute/path\"";
+        #[cfg(windows)]
+        let json = "\"C:\\\\absolute\\\\path\"";
+        let result = serde_json::from_str::<RelPath>(json);
 
         assert!(
             result.is_err(),
@@ -806,7 +810,11 @@ mod tests {
 
     #[test]
     fn test_sourcerelpath_deserialize_rejects_an_absolute_path() {
-        let result = serde_json::from_str::<SourceRelPath>("\"/absolute/path\"");
+        #[cfg(unix)]
+        let json = "\"/absolute/path\"";
+        #[cfg(windows)]
+        let json = "\"C:\\\\absolute\\\\path\"";
+        let result = serde_json::from_str::<SourceRelPath>(json);
 
         assert!(
             result.is_err(),
@@ -845,7 +853,10 @@ mod tests {
         let expected = fixture(&["home", "user"]).join("file.txt");
         let abs = AbsPath::new(expected.clone()).unwrap();
         let display = format!("{abs:?}");
-        assert!(display.contains(&expected.to_string_lossy().into_owned()));
+        // Debug output escapes path separators on Windows, so compare
+        // against the Debug form of the fixture rather than the raw path.
+        let expected_debug = format!("{expected:?}");
+        assert!(display.contains(&expected_debug));
     }
 
     #[test]
