@@ -1125,10 +1125,7 @@ timeout = 5
 
         assert_eq!(result.pre.len(), 1);
         assert!(
-            result.pre[0]
-                .script
-                .as_deref()
-                .unwrap()
+            std::path::Path::new(result.pre[0].script.as_deref().unwrap())
                 .ends_with("scripts/linux/install.sh.j2"),
             "linux script should win, got {:?}",
             result.pre[0].script,
@@ -1223,10 +1220,7 @@ timeout = 5
 
         assert_eq!(result.pre.len(), 1);
         assert!(
-            result.pre[0]
-                .script
-                .as_deref()
-                .unwrap()
+            std::path::Path::new(result.pre[0].script.as_deref().unwrap())
                 .ends_with("scripts/darwin/install.sh.j2"),
             "darwin loader should pick darwin script, got {:?}",
             result.pre[0].script,
@@ -1267,10 +1261,7 @@ timeout = 5
 
         assert_eq!(result.pre.len(), 1);
         assert!(
-            result.pre[0]
-                .script
-                .as_deref()
-                .unwrap()
+            std::path::Path::new(result.pre[0].script.as_deref().unwrap())
                 .ends_with("scripts/linux/install.j2"),
             "adjacent .j2 next to the platform override should win, got {:?}",
             result.pre[0].script,
@@ -1308,10 +1299,7 @@ timeout = 5
 
         assert_eq!(result.pre.len(), 1);
         assert!(
-            result.pre[0]
-                .script
-                .as_deref()
-                .unwrap()
+            std::path::Path::new(result.pre[0].script.as_deref().unwrap())
                 .ends_with("scripts/linux/install.sh.j2"),
             "platform .j2-only override should resolve, got {:?}",
             result.pre[0].script,
@@ -1350,10 +1338,7 @@ timeout = 5
 
         assert_eq!(result.pre.len(), 1);
         assert!(
-            result.pre[0]
-                .script
-                .as_deref()
-                .unwrap()
+            std::path::Path::new(result.pre[0].script.as_deref().unwrap())
                 .ends_with("scripts/darwin/install.sh"),
             "platform plain script should win over nonexistent .j2, got {:?}",
             result.pre[0].script,
