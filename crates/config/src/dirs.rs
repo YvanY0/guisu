@@ -45,7 +45,10 @@ pub fn config_dir() -> Option<PathBuf> {
 
 /// Get the guisu state directory
 ///
-/// Returns `$XDG_STATE_HOME/guisu` or `~/.local/state/guisu`
+/// Returns `$XDG_STATE_HOME/guisu` or `~/.local/state/guisu` on Unix.
+/// On Windows `$XDG_STATE_HOME` is honored when set (the test suite uses
+/// it for isolation) and the fallback is `%LOCALAPPDATA%`, the Windows
+/// analog of `XDG_STATE_HOME`.
 #[must_use]
 pub fn state_dir() -> Option<PathBuf> {
     #[cfg(unix)]
@@ -54,7 +57,13 @@ pub fn state_dir() -> Option<PathBuf> {
     }
     #[cfg(windows)]
     {
-        dirs_crate::state_dir().map(|p| p.join("guisu"))
+        if let Some(dir) = crate::Env::system()
+            .get("XDG_STATE_HOME")
+            .filter(|v| !v.is_empty())
+        {
+            return Some(PathBuf::from(dir).join("guisu"));
+        }
+        dirs_crate::cache_dir().map(|p| p.join("guisu"))
     }
 }
 
