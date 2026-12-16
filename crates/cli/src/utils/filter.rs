@@ -10,17 +10,19 @@ use guisu_core::path::RelPath;
 
 /// Returns `true` if `target` is `filter` itself, or a descendant of it
 /// (segment-boundary aware — `.config/zshrc` is **not** a descendant of
-/// `.config/zsh`).
+/// `.config/zsh`). Compared per path component, so it works with either
+/// separator style regardless of the platform.
 #[must_use]
 pub fn path_matches_filter(target: &RelPath, filter: &RelPath) -> bool {
     if target == filter {
         return true;
     }
 
-    let filter_str = filter.as_path().to_str().unwrap_or("");
-    let target_str = target.as_path().to_str().unwrap_or("");
+    let target_components: Vec<std::path::Component<'_>> = target.as_path().components().collect();
+    let filter_components: Vec<std::path::Component<'_>> = filter.as_path().components().collect();
 
-    target_str.starts_with(filter_str) && target_str.as_bytes().get(filter_str.len()) == Some(&b'/')
+    target_components.len() > filter_components.len()
+        && target_components.starts_with(&filter_components)
 }
 
 /// Returns `true` if `target` matches any entry in `filters`.
