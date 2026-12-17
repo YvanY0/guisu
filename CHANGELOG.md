@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/YvanY0/guisu/compare/v0.5.1...v0.5.2) - 2026-12-16
+
+### Added
+
+- *(cli)* show short age public key fingerprints
+- add a [mode] table to state.toml and stop managing directory modes
+
+### Fixed
+
+- match path filters per component instead of a hardcoded slash
+- drop the needless return in the non-Unix mode pass
+- make the declared-mode pass compile cleanly on Windows
+- make path fixtures portable across platforms in tests
+- silence clippy on the Windows no-op variants
+- clear the Windows clippy errors and the unused rustix dep
+- compile cleanly on Windows with -D warnings
+- harden state walking, verification, and inline editing
+- make the config path tests platform-aware
+- resolve the state directory on Windows
+- gate remaining Unix-only test code and the xdg dependency
+- compare the RelPath join doc example per path component
+- make the core path serde and debug tests platform-aware
+- compare platform script suffixes per path component
+- look up template env vars case-insensitively as a fallback
+
 ## [0.5.1](https://github.com/YvanY0/guisu/compare/v0.5.0...v0.5.1) - 2026-12-15
 
 ### Fixed
