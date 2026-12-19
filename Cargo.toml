@@ -62,7 +62,7 @@ age = { version = "0.13.0", default-features = false, features = ["armor"] }
 secrecy = "0.10"
 subtle = "2.6"
 base64 = "0.23"
-sha2 = "0.10"
+sha2 = "0.11"
 
 dirs = "7.0"
 ignore = "0.4"
