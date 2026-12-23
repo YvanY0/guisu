@@ -73,6 +73,7 @@ ignore = [
   # basic-toml is unmaintained - no safe upgrade available
   # https://rustsec.org/advisories/RUSTSEC-2026-0374
   { id = "RUSTSEC-2026-0374", reason = "age pulls i18n-embed-fl -> i18n-config -> basic-toml as non-optional dependencies; basic-toml is archived with no replacement." },
+  { id = "RUSTSEC-2026-0706", reason = "guisu does not use git2's diff/DiffBinaryFile API; git2_credentials 0.16 still requires git2 ^0.21." },
 ]
 # If this is true, then cargo deny will use the git executable to fetch advisory database.
 # If this is false, then it uses a built-in git library.
