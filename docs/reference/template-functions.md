@@ -50,6 +50,8 @@ process (one `apply` is one process, so effectively per-`apply`).
 | --- | --- | --- |
 | `include("name")` | string | The **raw** content of another template file. |
 | `includeTemplate("name")` | string | Include and render a template file with the current context. |
+| `fileHash("name")` | string | Raw BLAKE3-256 hash of a source file. |
+| `dirHash("name")` | string | Deterministic BLAKE3-256 hash of all regular files under a source directory. |
 
 ## Encryption
 

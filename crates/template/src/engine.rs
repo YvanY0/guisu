@@ -155,6 +155,8 @@ impl TemplateEngine {
         env.add_function("lookPath", functions::look_path);
         env.add_function("include", functions::include);
         env.add_function("includeTemplate", functions::include_template);
+        env.add_function("fileHash", functions::file_hash);
+        env.add_function("dirHash", functions::dir_hash);
 
         // Register Bitwarden functions with provider closure
         #[cfg(feature = "bw")]
@@ -667,6 +669,64 @@ mod tests {
         let template = "{{ split('a,b,c', ',') | join(' - ') }}";
         let result = engine.render_str(template, &ctx).unwrap();
         assert_eq!(result, "a - b - c");
+    }
+
+    #[test]
+    fn test_file_and_directory_hash_functions() {
+        let temp = TempDir::new().unwrap();
+        let nested = temp.path().join("nixos/modules");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(temp.path().join("Brewfile"), b"tap \"example/homebrew\"\n").unwrap();
+        std::fs::write(nested.join("networking.nix"), b"{ ... }: {}\n").unwrap();
+
+        let context = TemplateContext::new().with_guisu_info(
+            temp.path().to_string_lossy().into_owned(),
+            temp.path().to_string_lossy().into_owned(),
+            temp.path().to_string_lossy().into_owned(),
+            "home".to_owned(),
+        );
+        let engine = TemplateEngine::new();
+
+        let file_hash = engine
+            .render_str("{{ fileHash('Brewfile') }}", &context)
+            .unwrap();
+        assert_eq!(
+            file_hash,
+            hex::encode(blake3::hash(b"tap \"example/homebrew\"\n").as_bytes())
+        );
+        assert_eq!(
+            engine
+                .render_str("{{ 'x' | blake3sum }}", &context)
+                .unwrap(),
+            hex::encode(blake3::hash(b"x").as_bytes())
+        );
+
+        let initial_dir_hash = engine
+            .render_str("{{ dirHash('nixos') }}", &context)
+            .unwrap();
+        assert_eq!(initial_dir_hash.len(), 64);
+        assert_eq!(
+            initial_dir_hash,
+            engine
+                .render_str("{{ dirHash('nixos') }}", &context)
+                .unwrap()
+        );
+
+        std::fs::write(
+            nested.join("networking.nix"),
+            b"{ ... }: { changed = true; }\n",
+        )
+        .unwrap();
+        let changed_content_hash = engine
+            .render_str("{{ dirHash('nixos') }}", &context)
+            .unwrap();
+        assert_ne!(initial_dir_hash, changed_content_hash);
+
+        std::fs::write(temp.path().join("nixos/new-module.nix"), b"{}\n").unwrap();
+        let changed_tree_hash = engine
+            .render_str("{{ dirHash('nixos') }}", &context)
+            .unwrap();
+        assert_ne!(changed_content_hash, changed_tree_hash);
     }
 
     #[test]

@@ -40,4 +40,4 @@ pub use vault::{bitwarden, bitwarden_attachment, bitwarden_fields, bitwarden_sec
 pub use crypto::{blake3sum, decrypt};
 
 // File functions
-pub use files::{include, include_template};
+pub use files::{dir_hash, file_hash, include, include_template};
