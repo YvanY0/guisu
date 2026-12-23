@@ -218,7 +218,7 @@ fn get_default_remote(repo: &Repository) -> Result<String> {
         && let Ok(branch_name) = head.shorthand()
         && let Ok(branch) = repo.find_branch(branch_name, git2::BranchType::Local)
         && let Ok(upstream) = branch.upstream()
-        && let Some(upstream_name) = upstream.name()?
+        && let Ok(upstream_name) = upstream.name()
         && let Some(remote_name) = upstream_name.split('/').nth(2)
     {
         return Ok(remote_name.to_owned());
@@ -235,22 +235,22 @@ fn get_default_remote(repo: &Repository) -> Result<String> {
 }
 
 /// Get the upstream branch refspec for the current branch
-fn get_upstream_refspec(repo: &Repository) -> Result<Option<String>> {
+fn get_upstream_refspec(repo: &Repository) -> Option<String> {
     if let Ok(head) = repo.head()
         && let Ok(branch_name) = head.shorthand()
         && let Ok(branch) = repo.find_branch(branch_name, git2::BranchType::Local)
         && let Ok(upstream) = branch.upstream()
-        && let Some(upstream_name) = upstream.name()?
+        && let Ok(upstream_name) = upstream.name()
     {
         // Extract branch name from refs/remotes/<remote>/<branch>
         // e.g., "refs/remotes/origin/main" -> "main"
         if let Some(branch_part) = upstream_name.strip_prefix("refs/remotes/")
             && let Some((_remote, branch)) = branch_part.split_once('/')
         {
-            return Ok(Some(branch.to_owned()));
+            return Some(branch.to_owned());
         }
     }
-    Ok(None)
+    None
 }
 
 /// Setup and perform fetch with progress bar
@@ -262,7 +262,7 @@ fn setup_fetch_with_progress(repo: &Repository) -> Result<()> {
     let remote_name = get_default_remote(repo)?;
     let mut remote = repo.find_remote(&remote_name)?;
 
-    let refspecs = if let Some(branch) = get_upstream_refspec(repo)? {
+    let refspecs = if let Some(branch) = get_upstream_refspec(repo) {
         vec![branch]
     } else {
         vec![]
@@ -568,7 +568,7 @@ mod tests {
     /// the second commit is an unreferenced commit object used as `FETCH_HEAD`.
     fn repo_with_two_commits(dir: &Path, initial_head: &str) -> (Repository, git2::Oid, git2::Oid) {
         let mut opts = git2::RepositoryInitOptions::new();
-        opts.initial_head(initial_head);
+        opts.initial_head(initial_head).unwrap();
         let repo = Repository::init_opts(dir, &opts).unwrap();
 
         // Fixed signature — repo.signature() would fall back to the global

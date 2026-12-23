@@ -163,7 +163,10 @@ impl GitProvider for Git2Provider {
         builder.fetch_options(fetch_options);
 
         if let Some(b) = branch {
-            builder.branch(b);
+            builder.branch(b).map_err(|e| guisu_core::Error::GitOp {
+                operation: "clone",
+                source: e,
+            })?;
         }
 
         let repo = builder

@@ -24,7 +24,7 @@ fn write_config(source: &Path) {
 
 fn init_repo_with_commit(dir: &Path, content: &str) {
     let mut opts = git2::RepositoryInitOptions::new();
-    opts.initial_head("refs/heads/main");
+    opts.initial_head("refs/heads/main").unwrap();
     let repo = git2::Repository::init_opts(dir, &opts).unwrap();
     fs::write(dir.join("file.txt"), content).unwrap();
 

@@ -282,7 +282,9 @@ fn clone_from_github(
     builder.fetch_options(fetch_options);
 
     if let Some(branch_name) = branch {
-        builder.branch(branch_name);
+        builder
+            .branch(branch_name)
+            .with_context(|| format!("Failed to set branch '{branch_name}'"))?;
     }
 
     let repo = builder

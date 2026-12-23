@@ -8,6 +8,7 @@ members = [
   "crates/template",
   "crates/vault",
 ]
+exclude = ["vendor/git2_credentials"]
 resolver = "3"
 
 [workspace.package]
@@ -78,8 +79,8 @@ indexmap = { version = "2.14", features = ["serde"] }
 rayon = "1.12"
 
 redb = "5.0"
-git2 = { version = "0.21", features = ["https", "ssh"] }
-git2_credentials = "0.16"
+git2 = { version = "0.22", features = ["https", "ssh"] }
+git2_credentials = { path = "vendor/git2_credentials" }
 similar = "3.1"
 os_info = "3.15"
 jiff = "1"
@@ -94,7 +95,7 @@ tracing-subscriber = { version = "0.3", features = [
   "fmt",
   "ansi",
 ] }
-vergen-git2 = { version = "10.0", features = ["build"] }
+vergen-git2 = { version = "10.2", features = ["build"] }
 
 assert_cmd = "2.2"
 pretty_assertions = "1.4"
