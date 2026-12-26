@@ -122,6 +122,10 @@ one, so `chmod 700 ~/.ssh` on the destination stays untouched. When a
 directory does need a pinned mode, declare it under `[mode]` (see
 [Declared modes](#declared-modes)).
 
+A regular file at a managed directory path is an error and is left unchanged.
+Destination directory symlinks are rejected rather than followed, even if
+their target is inside the destination root or already has the declared mode.
+
 This is deliberate: git does not record directory permissions, so a fresh
 clone of the dotfiles repo gets whatever mode the clone's umask produces.
 A mode read from the source tree would be clone-environment noise, and
@@ -143,6 +147,12 @@ target itself. Symlink names are not extension-stripped, and an existing
 file, link, or empty directory at the destination is replaced by the link.
 A non-empty destination directory is not removed; apply reports an error
 instead.
+
+When a managed file already exists at a destination symlink, apply follows it
+only if its resolved target remains inside the canonical destination root.
+Targets outside that root are rejected before writing. A managed directory
+entry never follows a destination symlink, even when the link points inside
+the destination or its target already has the declared mode.
 
 ## See also
 

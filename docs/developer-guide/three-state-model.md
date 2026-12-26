@@ -81,7 +81,7 @@ pub enum EntryKind {
 > [!NOTE]
 > **No `TargetEntry::Remove`**
 > An earlier design had a `Remove` variant expressed via the `remove_` filename prefix. Both have been dropped. Removals are now declared via
-> `Metadata::remove` in `.guisu/state.toml`; the apply step processes them in a separate pre-pass before applying targets. See
+> `Metadata::remove` in `.guisu/state.toml`; apply validates the directives before destination mutation, then processes them after target construction and before applying entries. Remove and mode directives also run when source has no entries. See
 > [User Guide — File Attributes](../user-guide/file-attributes.md#removing-a-file-from-the-destination).
 
 ## File attributes

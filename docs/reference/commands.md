@@ -94,10 +94,15 @@ review, because there is no destination content to compare.
 Each file is written to a temporary file next to its destination and then
 renamed into place, so an interrupted run never leaves a half-written file
 behind. A destination file that is a symlink keeps its symlink: the content goes
-to the file the link points at.
+to the file the link points at when its resolved target stays inside the
+canonical destination root. Apply rejects a file symlink whose target is
+outside that root. Destination directory symlinks are rejected for managed
+directory entries, including when their mode already matches a declaration.
 
 Source directories are created and never chmod-ed; their modes are not
-managed (git does not record directory permissions). Paths declared in the
+managed (git does not record directory permissions). An existing regular file
+at a managed directory path is an error and is left unchanged. Destination
+directory symlinks are rejected rather than followed. Paths declared in the
 `[mode]` table of `.guisu/state.toml` are chmod-ed to the declared octal mode
 on every run, files and directories alike, before entries are applied. Source
 symlinks are

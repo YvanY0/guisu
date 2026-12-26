@@ -13,19 +13,19 @@ The core command. Materialises source into destination. The flow is:
 5. **Read `SourceState`** — walk the source directory, sort entries deterministically, then process them in parallel via rayon. The walk includes regular files, real directories, and real symlinks (never following links), applies the ignore matcher with the directory flag, reads file modes (directories carry no mode), and records link targets. Directory and symlink names are not extension-stripped.
 6. **Build `TargetState`** — for each source entry, decrypt `.age` files and render `.j2` templates in parallel. Directories and symlinks pass through without transformation.
 7. **Open the redb database** at `${XDG_STATE_HOME:-~/.local/state}/guisu/state.db` (mode `0600` on Unix).
-8. **Apply `Metadata::remove` directives** before entries. Paths are dest-relative with a leading `~/` resolved against the destination root; absolute paths, `..`, and symlinked parents escaping the destination root are rejected. Missing paths are skipped, and dangling symlinks are unlinked.
-9. **Apply `Metadata::mode` declarations** (also before entries). Each `[mode]` key is a dest-relative path with an octal value; existing files and directories are chmod-ed to it exactly (widening included, since the declaration is explicit user intent). Missing paths are skipped; declared symlinks are skipped without error; already-correct paths are left untouched (and not backed up). The same declarations are overlaid onto the target state, so managed files are written with the declared mode and `diff`/`status`/`verify` compare against it.
+8. **Validate `Metadata::remove` and `Metadata::mode` directives**, including path boundaries and octal mode values, before any destination mutation.
+9. **Apply `Metadata::remove` and `Metadata::mode` directives** after source reading and target construction, before entries. Paths are dest-relative with a leading `~/` resolved against the destination root; absolute paths, `..`, and symlinked parents escaping the destination root are rejected. Missing paths are skipped, dangling symlinks are unlinked, and declared symlinks are skipped for chmod. Existing files and directories are chmod-ed exactly; already-correct paths are left untouched. Directories created from managed source entries start with a restricted mode and receive the declared mode before child files are written. These directives still run when the source has no entries.
 10. **For each entry in the target state** (sequential, so writes are deterministic):
     1. Read the corresponding destination content and compare it with the target.
     2. Skip entries that already match. Otherwise, default apply writes the target, regardless of local destination edits.
     3. Inline `age:` values are decrypted strictly by default (`failOnDecryptError = true`): an actual ciphertext that fails to decrypt or has no identity fails the write. Ordinary text containing `image:`, `message:`, or a short `age:` is not treated as ciphertext. With `false`, failures warn and leave ciphertext intact.
     4. With `--interactive`, display the current file's diff and ask whether to apply, skip, or quit; quit stops the run.
-    5. Update the database with the new hash and mode after a successful write. Directories are created if missing (never chmod-ed: directory modes are not managed, since git does not record them); symlinks are created as links, including dangling targets.
+    5. Update the database with the new hash and mode after a successful write. Directories are created if missing and receive an explicit declared mode immediately, before child entries are applied; undeclared directory modes remain unmanaged. Symlinks are created as links, including dangling targets.
 11. **Show stats** — counts of added / modified / skipped / errored entries.
 
 With `--backup` (and only outside `--dry-run`), each destination path is captured before `apply` modifies or removes it. Captures are written immediately to a per-run directory under the state directory's `backups/` tree (files, symlinks, recursive directory trees, modes, and paths that did not previously exist) with a JSON manifest, so even a partial apply can be undone.
 
-Steps 5 and 6 use rayon for parallel processing. Steps 8, 9, and 10 are sequential so writes happen in a deterministic order and a mid-apply crash leaves the destination in a recoverable state.
+Steps 5 and 6 use rayon for parallel processing. Steps 9 and 10 are sequential so writes happen in a deterministic order and a mid-apply crash leaves the destination in a recoverable state.
 
 ## `guisu undo`
 
