@@ -89,8 +89,10 @@ when the user explicitly asks.
 ## Committing
 
 `git commit -s -S`. No fake `Signed-off-by:` trailers, no
-`--no-gpg-sign`/`--no-verify`; if signing fails, stop and ask the user to commit
-for you. Details: [contributing](docs/developer-guide/contributing.md).
+`--no-gpg-sign`/`--no-verify`; if the signing operation itself fails, stop and
+ask the user to commit for you. A separate `git verify-commit` check is not
+required: local SSH allowed-signers trust configuration is independent from
+creating the signed commit. Details: [contributing](docs/developer-guide/contributing.md).
 
 ## When done
 

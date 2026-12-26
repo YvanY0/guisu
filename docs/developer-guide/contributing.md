@@ -50,7 +50,9 @@ Recommended tools:
 
 ## Signing commits
 
-`git commit` must include both `-s` (DCO `Signed-off-by:`) and `-S` (GPG or SSH signature). Don't commit without them; don't bypass with `--no-gpg-sign`/`--no-verify`. If signing fails, stop and ask the user to commit for you.
+`git commit` must include both `-s` (DCO `Signed-off-by:`) and `-S` (GPG or SSH signature). Don't commit without them; don't bypass with `--no-gpg-sign`/`--no-verify`. If the signing operation itself fails, stop and ask the user to commit for you.
+
+A separate `git verify-commit` check is not required to create a signed commit. For SSH signatures, Git uses `gpg.ssh.allowedSignersFile` only to verify whether a signer is trusted locally. That file must use the OpenSSH allowed-signers format (`principal key-type base64-key [comment]`); it is not the same format as a public-key `.pub` file (`key-type base64-key [comment]`). A misconfigured allowed-signers file can make local verification fail even when `git commit -S` successfully created the signature. Do not modify or repurpose the public-key file as an allowed-signers file.
 
 Tip: in `~/.gitconfig`, set `[commit] gpgsign = true` and `signoff = true` so git injects `-s` and `-S` automatically on every commit.
 
