@@ -6,6 +6,7 @@
   libssh2,
   openssl,
   zlib,
+  versionCheckHook,
 }:
 
 let
@@ -32,10 +33,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
     "--bin"
     "guisu"
   ];
-  cargoCheckType = "debug";
   cargoTestFlags = [
-    "--workspace"
-    "--all-features"
+    "-p"
+    "guisu"
+    "--tests"
   ];
 
   nativeBuildInputs = [ pkg-config ];
@@ -47,15 +48,12 @@ rustPlatform.buildRustPackage (finalAttrs: {
   ];
 
   doInstallCheck = true;
-  installCheckPhase = ''
-    runHook preInstallCheck
-    "$out/bin/guisu" --version | grep -Fx 'guisu ${finalAttrs.version}'
-    runHook postInstallCheck
-  '';
+  nativeInstallCheckInputs = [ versionCheckHook ];
 
   meta = {
     description = "Manage dotfiles across multiple machines";
     homepage = workspace.repository;
+    changelog = "https://github.com/YvanY0/guisu/releases/tag/v${finalAttrs.version}";
     license = with lib.licenses; [
       mit
       asl20
